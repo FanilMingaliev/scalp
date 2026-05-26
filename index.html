@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ScalpRadar - Панель скальпинга и анализа рынка в реальном времени</title>
+  <meta name="description" content="Продвинутая торговая панель для скальпинга криптовалют с техническими индикаторами, анализом настроений новостей и симулятором торговли.">
+  <link rel="stylesheet" href="style.css">
+  
+  <!-- Font Awesome Icons for premium feel -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  
+  <!-- TradingView Lightweight Charts CDN -->
+  <script src="https://unpkg.com/lightweight-charts@4.1.1/dist/lightweight-charts.standalone.production.js"></script>
+</head>
+<body>
+
+  <!-- Шапка сайта (Header) -->
+  <header>
+    <div class="logo-container">
+      <div class="logo-icon">SR</div>
+      <h1>ScalpRadar</h1>
+    </div>
+    
+    <div class="market-select-container">
+      <label for="asset-select">Торговый актив:</label>
+      <div class="select-wrapper">
+        <select id="asset-select">
+          <option value="BTCUSDT">BTC / USDT (Bitcoin)</option>
+          <option value="ETHUSDT">ETH / USDT (Ethereum)</option>
+          <option value="SOLUSDT">SOL / USDT (Solana)</option>
+          <option value="BNBUSDT">BNB / USDT (Binance Coin)</option>
+          <option value="ADAUSDT">ADA / USDT (Cardano)</option>
+        </select>
+      </div>
+    </div>
+    
+    <div class="header-status-panel">
+      <div class="global-sentiment">
+        <span>Настроение новостей:</span>
+        <span id="global-sentiment-val" class="sentiment-val">Нейтральное (0.00)</span>
+      </div>
+      <div class="status-indicator">
+        <span id="connection-dot" class="dot"></span>
+        <span id="connection-status-text">Подключение...</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- Сетка дашборда (Dashboard Grid) -->
+  <main class="dashboard-grid">
+    
+    <!-- Левая колонка: Управление и Статистика -->
+    <section class="column">
+      
+      <!-- Панель 1: Настройки риска -->
+      <div class="panel">
+        <div class="panel-header">
+          <h2 class="panel-title"><i class="fa-solid fa-sliders"></i>Управление рисками</h2>
+        </div>
+        <div class="panel-body">
+          <div class="control-group">
+            <label for="balance-input">Баланс аккаунта:</label>
+            <div class="input-container">
+              <input type="number" id="balance-input" value="10000" min="10" max="1000000">
+              <span class="input-unit">USD</span>
+            </div>
+          </div>
+
+          <div class="control-group">
+            <label>Профиль торговли:</label>
+            <div class="mode-toggle">
+              <button class="mode-btn active" data-mode="normal">Обычный стиль</button>
+              <button class="mode-btn" data-mode="aggressive">Агрессивный стиль</button>
+            </div>
+          </div>
+
+          <div class="slider-container">
+            <div class="slider-header">
+              <label for="leverage-slider">Кредитное плечо (Leverage)</label>
+              <span class="slider-val"><span id="leverage-val">10</span>x</span>
+            </div>
+            <input type="range" id="leverage-slider" min="1" max="100" value="10">
+          </div>
+
+          <div class="slider-container">
+            <div class="slider-header">
+              <label for="risk-slider">Риск на сделку</label>
+              <span class="slider-val"><span id="risk-val">2.0</span>%</span>
+            </div>
+            <input type="range" id="risk-slider" min="0.5" max="10" step="0.5" value="2.0">
+          </div>
+          
+          <button id="reset-balance-btn" class="inject-news-btn" style="margin-top: 5px;">
+            <i class="fa-solid fa-arrows-rotate"></i> Сбросить баланс
+          </button>
+        </div>
+      </div>
+
+      <!-- Панель 2: Статистика симулятора -->
+      <div class="panel" style="flex: 1.5;">
+        <div class="panel-header">
+          <h2 class="panel-title"><i class="fa-solid fa-chart-line"></i>Статистика симулятора</h2>
+        </div>
+        <div class="panel-body">
+          <div class="simulator-stats">
+            <div class="stat-box">
+              <label>Чистый PnL</label>
+              <div id="stat-net-pnl" class="stat-val">$0.00</div>
+            </div>
+            <div class="stat-box">
+              <label>Доля прибыльных (Win Rate)</label>
+              <div id="stat-win-rate" class="stat-val">0.0%</div>
+            </div>
+          </div>
+
+          <label>Недавние закрытые сделки</label>
+          <div id="history-log-list" class="history-log-list">
+            <div class="empty-state">Нет закрытых сделок</div>
+          </div>
+        </div>
+      </div>
+
+    </section>
+
+    <!-- Центральная колонка: График и Сигналы -->
+    <section class="column" style="grid-column: 2;">
+      
+      <!-- Панель 3: График цен -->
+      <div class="panel chart-panel">
+        <div class="panel-header">
+          <h2 class="panel-title"><i class="fa-solid fa-chart-candlestick"></i>График 1М (Реальное время)</h2>
+          <div style="font-family: var(--font-mono); font-weight: 700; color: var(--accent-cyan);" id="live-price-ticker">
+            $0.00
+          </div>
+        </div>
+        <div class="panel-body" style="padding: 0; position: relative;">
+          <div id="chart-container"></div>
+        </div>
+      </div>
+
+      <!-- Панель 4: Рекомендация для входа -->
+      <div class="panel">
+        <div class="panel-header">
+          <h2 class="panel-title"><i class="fa-solid fa-gauge-high"></i>Анализатор сигналов скальпинга</h2>
+        </div>
+        <div class="panel-body signal-panel">
+          
+          <!-- Круг индикатора сигнала -->
+          <div class="signal-status-box">
+            <div id="signal-circle-el" class="signal-circle">
+              <span class="signal-label" id="signal-title-lbl">СИГНАЛ</span>
+              <span class="signal-val-display" id="signal-value-txt">ЖДАТЬ</span>
+            </div>
+            <div class="signal-confidence" id="signal-score-badge">Оценка: 0.0</div>
+          </div>
+
+          <!-- Рекомендуемые параметры сделки -->
+          <div class="signal-metrics">
+            <div class="metric-row">
+              <span class="metric-lbl">Точка входа:</span>
+              <span class="metric-val" id="metric-entry-val">$0.00</span>
+            </div>
+            <div class="metric-row">
+              <span class="metric-lbl">Тейк-профит (TP):</span>
+              <span class="metric-val green" id="metric-tp-val">$0.00</span>
+            </div>
+            <div class="metric-row">
+              <span class="metric-lbl">Стоп-лосс (SL):</span>
+              <span class="metric-val red" id="metric-sl-val">$0.00</span>
+            </div>
+            <div class="metric-row">
+              <span class="metric-lbl">Необходимая маржа:</span>
+              <span class="metric-val" id="metric-margin-val">$0.00</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Кнопки быстрых действий -->
+      <div class="trade-actions">
+        <button id="buy-action-btn" class="action-btn buy-btn">
+          <i class="fa-solid fa-arrow-trend-up"></i> КУПИТЬ / LONG POSITION
+        </button>
+        <button id="sell-action-btn" class="action-btn sell-btn">
+          <i class="fa-solid fa-arrow-trend-down"></i> ПРОДАТЬ / SHORT POSITION
+        </button>
+      </div>
+
+    </section>
+
+    <!-- Правая колонка: Активные сделки и Новости -->
+    <section class="column">
+      
+      <!-- Панель 5: Активные сделки -->
+      <div class="panel positions-panel">
+        <div class="panel-header">
+          <h2 class="panel-title"><i class="fa-solid fa-briefcase"></i>Активные позиции (<span id="active-positions-count">0</span>)</h2>
+        </div>
+        <div class="panel-body" id="active-positions-container">
+          <div class="empty-state">
+            <i class="fa-solid fa-folder-open"></i>
+            <span>Нет открытых позиций</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Панель 6: Новости и настроение -->
+      <div class="panel news-panel">
+        <div class="panel-header">
+          <h2 class="panel-title"><i class="fa-solid fa-newspaper"></i>Лента новостей и настроений</h2>
+          <button id="inject-news-btn" class="inject-news-btn">
+            <i class="fa-solid fa-bolt"></i> Событие
+          </button>
+        </div>
+        <div class="panel-body" id="news-container">
+          <div class="news-list" id="news-list-el">
+            <div class="empty-state">Загрузка последних заголовков...</div>
+          </div>
+        </div>
+      </div>
+
+    </section>
+
+  </main>
+
+  <!-- Подвал сайта (Footer) -->
+  <footer>
+    <div>Панель ScalpRadar v1.1.0</div>
+    <div class="disclaimer">Дисклеймер: Виртуальная демо-торговля. Реальная торговля сопряжена с высокими рисками. Не является финансовой консультацией.</div>
+    <div class="footer-links">
+      <a href="https://binance-docs.github.io/apidocs/spot/en/" target="_blank">Документация Binance API</a>
+    </div>
+  </footer>
+
+  <!-- Основные скрипты -->
+  <script type="module" src="app.js"></script>
+</body>
+</html>
