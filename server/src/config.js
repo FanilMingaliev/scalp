@@ -1,0 +1,73 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+export const ROOT = path.resolve(__dirname, '..');
+export const DATA_DIR = path.join(ROOT, 'data');
+export const WEB_DIR = path.resolve(ROOT, '..', 'web');
+
+// Простой парсер .env без зависимостей
+function loadEnvFile(file) {
+  if (!fs.existsSync(file)) return;
+  for (const raw of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    const eq = line.indexOf('=');
+    if (eq < 0) continue;
+    const key = line.slice(0, eq).trim();
+    let val = line.slice(eq + 1).trim();
+    if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) val = val.slice(1, -1);
+    if (process.env[key] === undefined) process.env[key] = val;
+  }
+}
+loadEnvFile(path.join(ROOT, '.env'));
+
+const env = (k, d) => (process.env[k] !== undefined && process.env[k] !== '' ? process.env[k] : d);
+const num = (k, d) => Number(env(k, d));
+const bool = (k, d) => String(env(k, d)).toLowerCase() === 'true';
+const list = k => String(env(k, '')).split(',').map(s => s.trim().toUpperCase()).filter(Boolean);
+
+fs.mkdirSync(DATA_DIR, { recursive: true });
+
+// Токен: из .env либо сгенерированный и сохранённый в data/token.json
+function resolveToken() {
+  const fromEnv = env('API_TOKEN', '');
+  if (fromEnv) return fromEnv;
+  const f = path.join(DATA_DIR, 'token.json');
+  try { return JSON.parse(fs.readFileSync(f, 'utf8')).token; } catch { /* создадим */ }
+  const token = crypto.randomBytes(12).toString('hex');
+  fs.writeFileSync(f, JSON.stringify({ token }));
+  return token;
+}
+
+export const config = {
+  port: num('PORT', 8787),
+  apiToken: resolveToken(),
+  mock: process.argv.includes('--mock') || bool('MOCK', 'false'),
+
+  tradingMode: env('TRADING_MODE', 'paper'), // paper | bybit
+  bybit: {
+    key: env('BYBIT_API_KEY', ''),
+    secret: env('BYBIT_API_SECRET', ''),
+    testnet: bool('BYBIT_TESTNET', 'true'),
+  },
+
+  universeSize: num('UNIVERSE_SIZE', 25),
+  extraSymbols: list('EXTRA_SYMBOLS'),
+  excludeSymbols: list('EXCLUDE_SYMBOLS'),
+  scanIntervalSec: num('SCAN_INTERVAL_SEC', 30),
+  minConfidence: num('MIN_CONFIDENCE', 40),
+  signalTtlMin: num('SIGNAL_TTL_MIN', 15),
+
+  defaultRiskPercent: num('DEFAULT_RISK_PERCENT', 1),
+  defaultLeverage: num('DEFAULT_LEVERAGE', 10),
+  paperStartBalance: num('PAPER_START_BALANCE', 10000),
+
+  autoTrade: bool('AUTO_TRADE', 'false'),
+  autoTradeMinConfidence: num('AUTO_TRADE_MIN_CONFIDENCE', 65),
+  maxOpenPositions: num('MAX_OPEN_POSITIONS', 3),
+
+  telegram: { token: env('TELEGRAM_BOT_TOKEN', ''), chatId: env('TELEGRAM_CHAT_ID', '') },
+};

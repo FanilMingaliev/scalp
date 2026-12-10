@@ -1,0 +1,17 @@
+{
+  "appId": "com.scalpradar.app",
+  "appName": "ScalpRadar",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "http",
+    "cleartext": true
+  },
+  "android": {
+    "allowMixedContent": true
+  },
+  "plugins": {
+    "LocalNotifications": {
+      "iconColor": "#3B82F6"
+    }
+  }
+}

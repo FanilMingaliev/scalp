@@ -1,0 +1,403 @@
+// ScalpRadar — клиент для ПК и телефона. Общается с сервером на ПК по REST + WebSocket.
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmtP = x => x == null ? '—' : x >= 1000 ? x.toFixed(1) : x >= 100 ? x.toFixed(2) : x >= 1 ? x.toFixed(4) : x.toPrecision(4);
+const fmtUsd = x => x == null || isNaN(x) ? '—' : `${x < 0 ? '-' : ''}$${Math.abs(x).toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const sign = x => (x > 0 ? '+' : '') ;
+const ago = t => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'только что' : m < 60 ? `${m} мин назад` : `${Math.round(m / 60)} ч назад`; };
+
+// ---------- Подключение ----------
+const isNative = !!window.Capacitor?.isNativePlatform?.();
+const servedByServer = !isNative && location.protocol.startsWith('http');
+const settings = {
+  get server() { return localStorage.getItem('sr_server') || (servedByServer ? location.origin : ''); },
+  get token() { return localStorage.getItem('sr_token') || new URLSearchParams(location.search).get('token') || ''; },
+  save(server, token) { localStorage.setItem('sr_server', server.replace(/\/+$/, '')); localStorage.setItem('sr_token', token.trim()); },
+};
+
+async function api(path, opts = {}) {
+  if (!settings.server) throw new Error('Не указан адрес сервера');
+  const res = await fetch(settings.server + path, {
+    ...opts,
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${settings.token}`, ...(opts.headers || {}) },
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Ошибка ${res.status}`);
+  return data;
+}
+
+function toast(text, kind = '') {
+  const el = document.createElement('div');
+  el.className = `toast ${kind}`;
+  el.textContent = text;
+  $('#toasts').appendChild(el);
+  setTimeout(() => el.remove(), 5000);
+}
+
+// ---------- Состояние ----------
+const state = { signals: new Map(), positions: [], account: null, overview: [], status: null, selected: null, chartSymbol: 'BTCUSDT', tf: '5', firstLoad: true };
+
+// ---------- WebSocket ----------
+let ws, wsRetry = 1000;
+function connectWs() {
+  if (!settings.server) return;
+  const url = settings.server.replace(/^http/, 'ws') + '/ws?token=' + encodeURIComponent(settings.token);
+  ws = new WebSocket(url);
+  ws.onopen = () => { wsRetry = 1000; setConn(true); };
+  ws.onclose = () => { setConn(false); setTimeout(connectWs, wsRetry); wsRetry = Math.min(wsRetry * 2, 15000); };
+  ws.onmessage = e => {
+    const { type, data } = JSON.parse(e.data);
+    switch (type) {
+      case 'hello':
+        state.signals.clear();
+        data.signals.forEach(s => state.signals.set(s.id, s));
+        renderStatus(data.status); renderSignals(); break;
+      case 'signal:new':
+        state.signals.set(data.id, { ...data, _fresh: true });
+        renderSignals(); notifySignal(data); break;
+      case 'signal:update':
+        if (data.status === 'active') state.signals.set(data.id, data); else state.signals.delete(data.id);
+        renderSignals();
+        if (state.selected === data.id) renderDetail(); break;
+      case 'positions':
+        if (data.error) { $('#positions').innerHTML = `<div class="empty red">${esc(data.error)}</div>`; break; }
+        state.account = data.account; state.positions = data.positions; renderAccount(); renderPositions(); break;
+      case 'trade:closed':
+        toast(`${data.symbol} закрыта (${data.reason}): ${fmtUsd(data.pnl)}`, data.pnl >= 0 ? 'ok' : 'err');
+        loadHistory(); break;
+      case 'status': renderStatus(data); break;
+      case 'overview': state.overview = data; renderOverview(); break;
+      case 'news': renderNews(data); break;
+    }
+  };
+}
+
+function setConn(ok) {
+  $('#conn').className = 'dot ' + (ok ? 'ok' : 'err');
+  $('#conn-text').textContent = ok ? 'Онлайн' : 'Нет связи с ПК';
+}
+
+// ---------- Рендер ----------
+function renderStatus(s) {
+  if (!s) return;
+  state.status = { ...state.status, ...s };
+  const st = state.status;
+  $('#scan-info').textContent = st.lastScan ? `скан ${new Date(st.lastScan).toLocaleTimeString('ru-RU')} · ${st.universe} монет${st.mock ? ' · СИНТЕТИКА' : ''}` : 'анализ запускается…';
+  if (st.lastError) $('#scan-info').textContent += ' · ошибка: ' + st.lastError;
+  if (st.fearGreed) $('#fg-badge').textContent = `F&G ${st.fearGreed.value}`;
+  if (st.tradingMode) {
+    const b = $('#mode-badge');
+    b.textContent = st.tradingMode === 'paper' ? 'Виртуальный счёт' : st.testnet ? 'Bybit TESTNET' : 'Bybit РЕАЛЬНЫЙ';
+    b.className = 'badge ' + (st.tradingMode === 'paper' ? '' : st.testnet ? 'test' : 'live');
+    $('#reset-paper').hidden = st.tradingMode !== 'paper';
+  }
+}
+
+function renderAccount() {
+  const a = state.account;
+  if (!a) return;
+  $('#acc-equity').textContent = fmtUsd(a.equity);
+  $('#acc-available').textContent = fmtUsd(a.available);
+  const u = $('#acc-upnl');
+  u.textContent = fmtUsd(a.unrealisedPnl);
+  u.className = a.unrealisedPnl >= 0 ? 'green' : 'red';
+}
+
+function topReasons(s, n = 3) {
+  const dir = s.side === 'LONG' ? 1 : -1;
+  return s.factors.filter(f => f.score * dir > 0.25).sort((a, b) => b.score * dir * b.weight - a.score * dir * a.weight).slice(0, n);
+}
+
+function renderSignals() {
+  const list = [...state.signals.values()].filter(s => s.status === 'active' && s.expiresAt > Date.now()).sort((a, b) => b.confidence - a.confidence);
+  $('#sig-count').textContent = list.length;
+  const tab = document.querySelector('.tabbar [data-tab="signals"] span');
+  tab.textContent = list.length ? `Сигналы (${list.length})` : 'Сигналы';
+  if (!list.length) { $('#signals').innerHTML = '<div class="empty">Сейчас подходящих сделок нет.<br>Анализ идёт постоянно — новые появятся здесь.</div>'; return; }
+  $('#signals').innerHTML = list.map(s => {
+    const left = Math.max(0, Math.round((s.expiresAt - Date.now()) / 60000));
+    const moved = s.currentPrice ? ((s.currentPrice - s.entry) / s.entry * 100) : 0;
+    return `<div class="sig ${s.side} ${state.selected === s.id ? 'sel' : ''} ${s._fresh ? 'fresh' : ''}" data-id="${s.id}">
+      <div class="sig-top"><div><span class="sig-sym">${esc(s.symbol)}</span><span class="side ${s.side}">${s.side}</span></div><span class="conf">${s.confidence}%</span></div>
+      <div class="bar"><i style="width:${s.confidence}%;background:${s.side === 'LONG' ? 'var(--long)' : 'var(--short)'}"></i></div>
+      <div class="lv"><span><small>Вход</small>${fmtP(s.entry)}</span><span class="red"><small>Стоп</small>${fmtP(s.stopLoss)}</span><span class="green"><small>Тейк</small>${fmtP(s.takeProfit)}</span></div>
+      <ul class="reasons">${topReasons(s).map(f => `<li>${esc(f.name)}: ${esc(f.text)}</li>`).join('')}</ul>
+      <div class="sig-actions">
+        <button class="btn sm ${s.side === 'LONG' ? 'long' : 'short'}" data-act="open">Открыть</button>
+        <button class="btn sm ghost" data-act="dismiss">Скрыть</button>
+        <span class="ttl">цена ${sign(moved)}${moved.toFixed(2)}% · риск ${s.riskPercent}% · ещё ${left} мин</span>
+      </div></div>`;
+  }).join('');
+  list.forEach(s => delete s._fresh);
+}
+
+function renderDetail() {
+  const s = state.signals.get(state.selected);
+  if (!s) { $('#detail').innerHTML = '<div class="empty">Выберите сигнал из списка</div>'; return; }
+  const rr = Math.abs(s.takeProfit - s.entry) / Math.abs(s.entry - s.stopLoss);
+  $('#detail').innerHTML = `
+    <div style="margin-bottom:8px"><b>${esc(s.symbol)}</b> <span class="side ${s.side}">${s.side}</span> · уверенность <b>${s.confidence}%</b> · R:R 1:${rr.toFixed(1)} · частичная фиксация ${fmtP(s.takeProfit1)}</div>
+    ${s.factors.map(f => {
+      const w = Math.abs(f.score) * 50;
+      const style = f.score >= 0 ? `left:50%;width:${w}%;background:var(--long)` : `right:50%;width:${w}%;background:var(--short)`;
+      return `<div class="factor"><span>${esc(f.name)} <small class="muted">×${f.weight}</small></span><div class="fbar"><i style="${style}"></i></div><span class="mono small">${sign(f.score)}${f.score.toFixed(2)}</span><div class="ftext">${esc(f.text)}</div></div>`;
+    }).join('')}
+    <p class="muted small">Сигнал создан ${ago(s.createdAt)}. Зелёное — за рост, красное — за падение.</p>`;
+}
+
+function renderPositions() {
+  const ps = state.positions || [];
+  $('#pos-count').textContent = ps.length;
+  if (!ps.length) { $('#positions').innerHTML = '<div class="empty">Нет открытых позиций</div>'; return; }
+  $('#positions').innerHTML = ps.map(p => `
+    <div class="pos ${p.side}">
+      <div class="sig-top"><div><span class="sig-sym">${esc(p.symbol)}</span><span class="side ${p.side}">${p.side} ${p.leverage}x</span></div>
+        <span class="pnl ${p.pnl >= 0 ? 'green' : 'red'}">${fmtUsd(p.pnl)}</span></div>
+      <div class="pos-grid">
+        <span><small>Вход</small>${fmtP(p.entryPrice)}</span><span><small>Сейчас</small>${fmtP(p.markPrice)}</span><span><small>Объём</small>${+p.qty.toPrecision(6)}</span>
+        <span class="red"><small>Стоп</small>${fmtP(p.stopLoss)}</span><span class="green"><small>Тейк</small>${fmtP(p.takeProfit)}</span><span><small>Маржа</small>${fmtUsd(p.margin)}</span>
+      </div>
+      <div class="sig-actions">
+        <button class="btn sm short" data-close="${esc(p.id)}">Закрыть по рынку</button>
+        <button class="btn sm ghost" data-be="${esc(p.id)}" title="Перенести стоп в точку входа">Стоп в б/у</button>
+        <button class="btn sm ghost" data-chart="${esc(p.symbol)}">График</button>
+      </div>
+    </div>`).join('');
+}
+
+async function loadHistory() {
+  try {
+    const [h, st] = await Promise.all([api('/api/history'), api('/api/stats')]);
+    const pnl = h.reduce((s, x) => s + x.pnl, 0);
+    const wins = h.filter(x => x.pnl > 0).length;
+    $('#stats').textContent = h.length ? `сделок ${h.length} · win ${(wins / h.length * 100).toFixed(0)}% · ${fmtUsd(pnl)}` : '';
+    if (st.resolved) $('#stats').title = `Все сигналы: ${st.resolved} завершились, TP ${st.tp} / SL ${st.sl} (${st.winRate}%), ожидание ${st.expectancyR}R`;
+    $('#history').innerHTML = h.length ? h.slice(0, 40).map(x => `
+      <div class="row"><span><b>${esc(x.symbol)}</b> <span class="side ${x.side}">${x.side}</span> <span class="muted">${esc(x.reason || '')}</span></span>
+      <span class="mono ${x.pnl >= 0 ? 'green' : 'red'}">${fmtUsd(x.pnl)}</span></div>`).join('') : '<div class="empty">Пока пусто</div>';
+  } catch (e) { /* не критично */ }
+}
+
+function renderOverview() {
+  const syms = state.overview.map(o => o.symbol);
+  $('#symbols-list').innerHTML = syms.map(s => `<option value="${esc(s)}">`).join('');
+  $('#overview').innerHTML = state.overview.map(o => `
+    <div class="row click" data-chart="${esc(o.symbol)}">
+      <span><b>${esc(o.symbol.replace('USDT', ''))}</b> <span class="muted">${fmtP(o.price)}</span> <span class="${o.change24h >= 0 ? 'green' : 'red'}">${sign(o.change24h)}${(o.change24h ?? 0).toFixed(1)}%</span></span>
+      <span class="mono"><span class="side ${o.side}">${o.side}</span> ${o.confidence}%${o.vetoes?.length ? ' <span class="veto" title="' + esc(o.vetoes.join('; ')) + '">⚠</span>' : ''}</span>
+    </div>`).join('') || '<div class="empty">Ждём анализ…</div>';
+}
+
+function renderNews(d) {
+  if (d.fearGreed) $('#fg-badge').textContent = `F&G ${d.fearGreed.value}`;
+  $('#news').innerHTML = (d.articles || []).slice(0, 40).map(a => {
+    const t = a.sentiment > 0.1 ? 'pos' : a.sentiment < -0.1 ? 'neg' : '';
+    const url = /^https?:\/\//.test(a.url) ? a.url : '#';
+    return `<div class="news-item"><span class="muted">${esc(a.source)} · ${ago(a.time)}</span> <span class="tone ${t}">${t === 'pos' ? 'позитив' : t === 'neg' ? 'негатив' : 'нейтрально'}</span>
+      ${a.coins?.length ? `<span class="muted">${a.coins.map(c => esc(c.replace('USDT', ''))).join(', ')}</span>` : ''}
+      <a href="${esc(url)}" target="_blank" rel="noopener">${esc(a.title)}</a></div>`;
+  }).join('') || '<div class="empty">Новостей нет</div>';
+}
+
+// ---------- График ----------
+let chart, candleSeries, priceLines = [];
+function initChart() {
+  if (!window.LightweightCharts) { $('#chart').innerHTML = '<div class="empty">График недоступен без интернета</div>'; return; }
+  const el = $('#chart');
+  chart = LightweightCharts.createChart(el, {
+    layout: { background: { type: 'solid', color: 'transparent' }, textColor: '#7d8aa0' },
+    grid: { vertLines: { color: 'rgba(255,255,255,.03)' }, horzLines: { color: 'rgba(255,255,255,.03)' } },
+    timeScale: { timeVisible: true, borderColor: '#222c3d' }, rightPriceScale: { borderColor: '#222c3d' },
+    localization: { locale: 'ru-RU' },
+  });
+  candleSeries = chart.addCandlestickSeries({ upColor: '#16c784', downColor: '#ea3943', borderVisible: false, wickUpColor: '#16c784', wickDownColor: '#ea3943' });
+  new ResizeObserver(([e]) => { const { width, height } = e.contentRect; if (width && height) chart.resize(width, height); }).observe(el);
+}
+
+async function loadChart() {
+  $('#chart-title').textContent = state.chartSymbol;
+  if (!chart) return;
+  try {
+    const c = await api(`/api/candles?symbol=${state.chartSymbol}&interval=${state.tf}&limit=300`);
+    const tzOffset = -new Date().getTimezoneOffset() * 60; // показываем местное время
+    candleSeries.setData(c.map(x => ({ ...x, time: x.time + tzOffset })));
+    priceLines.forEach(l => candleSeries.removePriceLine(l));
+    priceLines = [];
+    const s = state.signals.get(state.selected);
+    const p = state.positions.find(x => x.symbol === state.chartSymbol);
+    const add = (price, color, title) => price && priceLines.push(candleSeries.createPriceLine({ price, color, lineWidth: 1, lineStyle: 2, title }));
+    if (p) { add(p.entryPrice, '#3b82f6', 'вход'); add(p.stopLoss, '#ea3943', 'SL'); add(p.takeProfit, '#16c784', 'TP'); }
+    else if (s && s.symbol === state.chartSymbol) { add(s.entry, '#3b82f6', 'вход'); add(s.stopLoss, '#ea3943', 'SL'); add(s.takeProfit, '#16c784', 'TP'); }
+  } catch (e) { toast('График: ' + e.message, 'err'); }
+}
+
+function showChart(symbol) {
+  state.chartSymbol = symbol;
+  loadChart();
+  $('#manual-form').symbol.value = symbol;
+}
+
+// ---------- Действия ----------
+let pendingSignal = null;
+function openSignalDialog(s) {
+  pendingSignal = s;
+  const d = $('#open-dialog'), f = $('#open-form');
+  $('#open-title').textContent = `${s.side} ${s.symbol}`;
+  $('#open-summary').innerHTML = `Вход ≈ ${fmtP(s.currentPrice || s.entry)}<br>Стоп ${fmtP(s.stopLoss)} · Тейк ${fmtP(s.takeProfit)}<br>Уверенность ${s.confidence}%`;
+  f.riskPercent.value = state.status?.defaultRiskPercent ?? 1;
+  f.leverage.value = state.status?.defaultLeverage ?? 10;
+  $('#open-confirm').className = 'btn ' + (s.side === 'LONG' ? 'long' : 'short');
+  const calc = () => {
+    const bal = state.account?.available || 0;
+    const risk = bal * f.riskPercent.value / 100;
+    const notional = risk / (s.riskPercent / 100);
+    $('#open-calc').textContent = bal ? `При стопе потеряете ≈ ${fmtUsd(risk)}, при тейке получите ≈ ${fmtUsd(risk * 2)}. Размер позиции ≈ ${fmtUsd(Math.min(notional, bal * f.leverage.value * 0.95))}.` : '';
+  };
+  f.oninput = calc; calc();
+  d.showModal();
+}
+
+$('#open-dialog').addEventListener('close', async () => {
+  if ($('#open-dialog').returnValue !== 'ok' || !pendingSignal) return;
+  const f = $('#open-form');
+  try {
+    await api('/api/trades', { method: 'POST', body: { signalId: pendingSignal.id, riskPercent: +f.riskPercent.value, leverage: +f.leverage.value } });
+    toast(`Открыта ${pendingSignal.side} ${pendingSignal.symbol}`, 'ok');
+    state.signals.delete(pendingSignal.id); renderSignals();
+  } catch (e) { toast(e.message, 'err'); }
+});
+
+$('#signals').addEventListener('click', async e => {
+  const card = e.target.closest('.sig');
+  if (!card) return;
+  const s = state.signals.get(card.dataset.id);
+  const act = e.target.dataset.act;
+  if (act === 'open') return openSignalDialog(s);
+  if (act === 'dismiss') {
+    await api(`/api/signals/${s.id}/dismiss`, { method: 'POST' }).catch(err => toast(err.message, 'err'));
+    state.signals.delete(s.id); renderSignals(); return;
+  }
+  state.selected = s.id;
+  renderSignals(); renderDetail(); showChart(s.symbol);
+  if (matchMedia('(max-width: 900px)').matches) setTab('chart');
+});
+
+$('#positions').addEventListener('click', async e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.dataset.chart) { showChart(b.dataset.chart); if (matchMedia('(max-width: 900px)').matches) setTab('chart'); return; }
+  const p = state.positions.find(x => x.id === (b.dataset.close || b.dataset.be));
+  if (!p) return;
+  try {
+    if (b.dataset.close) {
+      if (!confirm(`Закрыть ${p.symbol} по рынку?`)) return;
+      b.disabled = true;
+      await api(`/api/trades/${encodeURIComponent(p.id)}/close`, { method: 'POST' });
+      toast(`${p.symbol} закрыта`, 'ok'); loadHistory();
+    } else {
+      await api(`/api/trades/${encodeURIComponent(p.id)}`, { method: 'PATCH', body: { stopLoss: p.entryPrice } });
+      toast(`${p.symbol}: стоп перенесён в безубыток`, 'ok');
+    }
+  } catch (err) { toast(err.message, 'err'); b.disabled = false; }
+});
+
+document.addEventListener('click', e => {
+  const r = e.target.closest('#overview [data-chart]');
+  if (r) { showChart(r.dataset.chart); if (matchMedia('(max-width: 900px)').matches) setTab('chart'); }
+});
+
+let manualSide = 'LONG';
+$('#manual-form').addEventListener('click', e => { if (e.target.dataset.side) manualSide = e.target.dataset.side; });
+$('#manual-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const f = e.target;
+  const body = { symbol: f.symbol.value.trim().toUpperCase(), side: manualSide, riskPercent: +f.riskPercent.value, leverage: +f.leverage.value, slPercent: +f.slPercent.value, tpPercent: +f.tpPercent.value };
+  if (+f.usd.value) body.usd = +f.usd.value;
+  if (!body.symbol.endsWith('USDT')) body.symbol += 'USDT';
+  if (!confirm(`Открыть ${body.side} ${body.symbol}?`)) return;
+  try { await api('/api/trades', { method: 'POST', body }); toast(`Открыта ${body.side} ${body.symbol}`, 'ok'); showChart(body.symbol); }
+  catch (err) { toast(err.message, 'err'); }
+});
+
+$('#reset-paper').addEventListener('click', async () => {
+  if (!confirm('Сбросить виртуальный счёт и историю?')) return;
+  await api('/api/paper/reset', { method: 'POST' }).catch(e => toast(e.message, 'err'));
+  loadHistory();
+});
+
+$('#tf-seg').addEventListener('click', e => {
+  const tf = e.target.dataset.tf;
+  if (!tf) return;
+  state.tf = tf;
+  [...$('#tf-seg').children].forEach(b => b.classList.toggle('on', b.dataset.tf === tf));
+  loadChart();
+});
+
+function setTab(tab) {
+  document.body.dataset.tab = tab;
+  document.querySelectorAll('.tabbar button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
+  if (tab === 'chart') setTimeout(loadChart, 50);
+}
+document.querySelector('.tabbar').addEventListener('click', e => { const b = e.target.closest('button'); if (b) setTab(b.dataset.tab); });
+
+// ---------- Настройки ----------
+function openSettings() {
+  const f = $('#settings-form');
+  f.server.value = settings.server; f.token.value = settings.token;
+  $('#settings-dialog').showModal();
+}
+$('#settings-btn').addEventListener('click', openSettings);
+$('#settings-dialog').addEventListener('close', () => {
+  if ($('#settings-dialog').returnValue !== 'ok') return;
+  const f = $('#settings-form');
+  let server = f.server.value.trim();
+  if (server && !/^https?:\/\//.test(server)) server = 'http://' + server;
+  settings.save(server, f.token.value);
+  location.reload();
+});
+
+// ---------- Уведомления ----------
+async function notifySignal(s) {
+  const text = `${s.side} ${s.symbol} · ${s.confidence}% · вход ${fmtP(s.entry)}`;
+  toast('Новый сигнал: ' + text);
+  if (localStorage.getItem('sr_notify') !== '1') return;
+  const LN = window.Capacitor?.Plugins?.LocalNotifications;
+  try {
+    if (LN) await LN.schedule({ notifications: [{ id: Date.now() % 2147483647, title: 'ScalpRadar: новый сигнал', body: text }] });
+    else if ('Notification' in window && Notification.permission === 'granted') new Notification('ScalpRadar: новый сигнал', { body: text, tag: s.id });
+  } catch { /* ignore */ }
+}
+$('#notify-btn').addEventListener('click', async () => {
+  const on = localStorage.getItem('sr_notify') === '1';
+  if (on) { localStorage.setItem('sr_notify', '0'); toast('Уведомления выключены'); }
+  else {
+    const LN = window.Capacitor?.Plugins?.LocalNotifications;
+    if (LN) await LN.requestPermissions().catch(() => {});
+    else if ('Notification' in window) await Notification.requestPermission();
+    localStorage.setItem('sr_notify', '1'); toast('Уведомления включены', 'ok');
+  }
+  updateNotifyBtn();
+});
+const updateNotifyBtn = () => { $('#notify-btn').style.opacity = localStorage.getItem('sr_notify') === '1' ? 1 : 0.45; };
+
+// ---------- Старт ----------
+async function boot() {
+  setTab('signals');
+  updateNotifyBtn();
+  initChart();
+  if (!settings.server) { openSettings(); return; }
+  try {
+    const [st, ov, nw] = await Promise.all([api('/api/status'), api('/api/overview'), api('/api/news')]);
+    renderStatus(st); state.overview = ov; renderOverview(); renderNews(nw);
+  } catch (e) {
+    toast('Нет связи с сервером: ' + e.message, 'err');
+    if (/токен|401/i.test(e.message) || isNative) openSettings();
+  }
+  connectWs(); loadChart(); loadHistory();
+  setInterval(renderSignals, 30000);           // обновить таймеры «ещё N мин»
+  setInterval(() => { if (document.visibilityState === 'visible') loadChart(); }, 20000);
+}
+boot();
+
+if ('serviceWorker' in navigator && servedByServer) navigator.serviceWorker.register('sw.js').catch(() => {});

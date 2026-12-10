@@ -1,0 +1,205 @@
+// ScalpRadar — сервер на вашем ПК: анализ рынка, сигналы, сделки, API для сайта и Android
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { WebSocketServer } from 'ws';
+import { config, WEB_DIR } from './config.js';
+import { BybitClient } from './bybit.js';
+import { MockMarket } from './mock.js';
+import { NewsEngine } from './news.js';
+import { Scanner } from './scanner.js';
+import { PaperTrader, BybitTrader } from './trader.js';
+
+const log = {
+  info: (...a) => console.log(new Date().toLocaleTimeString(), ...a),
+  warn: (...a) => console.warn(new Date().toLocaleTimeString(), ...a),
+  error: (...a) => console.error(new Date().toLocaleTimeString(), ...a),
+};
+
+// Рыночные данные всегда с основной сети Bybit (или синтетика в режиме --mock)
+const market = config.mock ? new MockMarket() : new BybitClient();
+const news = new NewsEngine({ mock: config.mock, log });
+const scanner = new Scanner({ market, news, config, log });
+
+let trader;
+if (config.tradingMode === 'bybit' && !config.mock) {
+  const client = new BybitClient({ ...config.bybit });
+  if (!client.hasKeys) { log.error('TRADING_MODE=bybit, но ключи не заданы. Переключаюсь на paper.'); trader = new PaperTrader({ market, config }); }
+  else { await client.syncTime(); trader = new BybitTrader({ client, config }); }
+} else {
+  trader = new PaperTrader({ market, config });
+}
+
+// ---------------- HTTP ----------------
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
+
+const isLocal = req => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
+function authorized(req, url) {
+  if (isLocal(req)) return true;
+  const h = req.headers.authorization || '';
+  const token = h.startsWith('Bearer ') ? h.slice(7) : url.searchParams.get('token');
+  return token === config.apiToken;
+}
+
+function send(res, code, body) {
+  res.writeHead(code, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+    'Access-Control-Allow-Methods': 'GET, POST, PATCH, OPTIONS',
+  });
+  res.end(JSON.stringify(body));
+}
+
+async function readBody(req) {
+  let raw = '';
+  for await (const chunk of req) { raw += chunk; if (raw.length > 1e5) throw new Error('Слишком большой запрос'); }
+  return raw ? JSON.parse(raw) : {};
+}
+
+function serveStatic(res, pathname) {
+  const rel = pathname === '/' ? 'index.html' : decodeURIComponent(pathname).replace(/^\/+/, '');
+  const file = path.resolve(WEB_DIR, rel);
+  if (!file.startsWith(WEB_DIR) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+    res.writeHead(404); return res.end('Not found');
+  }
+  res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+  fs.createReadStream(file).pipe(res);
+}
+
+const routes = [];
+const route = (method, pattern, handler) => routes.push({ method, re: new RegExp('^' + pattern.replace(/:(\w+)/g, '(?<$1>[^/]+)') + '$'), handler });
+
+async function openTrade(body) {
+  let req = { ...body };
+  if (body.signalId) {
+    const s = scanner.signals.find(x => x.id === body.signalId);
+    if (!s) throw new Error('Сигнал не найден');
+    if (s.status !== 'active') throw new Error(`Сигнал уже неактуален (${s.status})`);
+    req = { symbol: s.symbol, side: s.side, stopLoss: s.stopLoss, takeProfit: s.takeProfit, refPrice: s.currentPrice || s.entry, source: 'signal', ...body };
+  }
+  if (!req.symbol || !['LONG', 'SHORT'].includes(req.side)) throw new Error('Нужны symbol и side (LONG/SHORT)');
+  req.symbol = String(req.symbol).toUpperCase();
+  const open = await trader.positions();
+  if (open.length >= config.maxOpenPositions && !body.force) throw new Error(`Лимит открытых позиций: ${config.maxOpenPositions}`);
+  if (open.some(p => p.symbol === req.symbol)) throw new Error(`По ${req.symbol} уже есть открытая позиция`);
+  const pos = await trader.open(req);
+  if (body.signalId) scanner.markTaken(body.signalId, pos.id);
+  log.info(`[trade] открыта ${req.side} ${req.symbol} qty=${pos.qty}`);
+  broadcast('positions', await snapshotPositions());
+  return pos;
+}
+
+route('GET', '/api/status', async () => ({ ...scanner.getStatus(), tradingMode: trader.mode, testnet: config.bybit.testnet, autoTrade: config.autoTrade, minConfidence: config.minConfidence, defaultRiskPercent: config.defaultRiskPercent, defaultLeverage: config.defaultLeverage, maxOpenPositions: config.maxOpenPositions, serverTime: Date.now() }));
+route('GET', '/api/signals', async (_p, url) => {
+  const all = url.searchParams.get('status') === 'all';
+  const list = all ? scanner.signals.slice(-200) : scanner.activeSignals();
+  return list.slice().sort((a, b) => all ? b.createdAt - a.createdAt : b.confidence - a.confidence);
+});
+route('POST', '/api/signals/:id/dismiss', async p => scanner.dismiss(p.id));
+route('GET', '/api/overview', async () => [...scanner.overview.values()].sort((a, b) => b.confidence - a.confidence));
+route('GET', '/api/news', async () => ({ fearGreed: news.fearGreed, articles: news.articles.slice(0, 60) }));
+route('GET', '/api/stats', async () => scanner.stats());
+route('GET', '/api/account', async () => trader.account());
+route('GET', '/api/positions', async () => trader.positions());
+route('GET', '/api/history', async () => trader.history());
+route('POST', '/api/trades', async (_p, _u, body) => openTrade(body));
+route('POST', '/api/trades/:id/close', async p => {
+  const r = await trader.close(decodeURIComponent(p.id));
+  broadcast('positions', await snapshotPositions());
+  return r;
+});
+route('PATCH', '/api/trades/:id', async (p, _u, body) => trader.update(decodeURIComponent(p.id), body));
+route('POST', '/api/paper/reset', async () => { await trader.reset(); return { ok: true }; });
+route('GET', '/api/candles', async (_p, url) => {
+  const symbol = (url.searchParams.get('symbol') || 'BTCUSDT').toUpperCase();
+  const interval = url.searchParams.get('interval') || '5';
+  return market.klines(symbol, interval, Math.min(+url.searchParams.get('limit') || 200, 1000));
+});
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://x');
+  if (req.method === 'OPTIONS') return send(res, 204, {});
+  if (!url.pathname.startsWith('/api/')) return serveStatic(res, url.pathname);
+  if (!authorized(req, url)) return send(res, 401, { error: 'Неверный токен доступа' });
+  for (const r of routes) {
+    const m = r.method === req.method && url.pathname.match(r.re);
+    if (!m) continue;
+    try {
+      const body = ['POST', 'PATCH'].includes(req.method) ? await readBody(req) : {};
+      return send(res, 200, await r.handler(m.groups || {}, url, body));
+    } catch (e) {
+      return send(res, 400, { error: e.message });
+    }
+  }
+  send(res, 404, { error: 'Нет такого метода API' });
+});
+
+// ---------------- WebSocket ----------------
+const wss = new WebSocketServer({ noServer: true });
+server.on('upgrade', (req, socket, head) => {
+  const url = new URL(req.url, 'http://x');
+  if (url.pathname !== '/ws' || !authorized(req, url)) { socket.destroy(); return; }
+  wss.handleUpgrade(req, socket, head, ws => wss.emit('connection', ws));
+});
+
+function broadcast(type, data) {
+  const msg = JSON.stringify({ type, data });
+  for (const c of wss.clients) if (c.readyState === 1) c.send(msg);
+}
+
+async function snapshotPositions() {
+  try { return { account: await trader.account(), positions: await trader.positions() }; }
+  catch (e) { return { error: e.message }; }
+}
+
+wss.on('connection', async ws => {
+  ws.send(JSON.stringify({ type: 'hello', data: { status: scanner.getStatus(), signals: scanner.activeSignals() } }));
+  ws.send(JSON.stringify({ type: 'positions', data: await snapshotPositions() }));
+});
+
+scanner.on('signal:new', s => broadcast('signal:new', s));
+scanner.on('signal:update', s => broadcast('signal:update', s));
+scanner.on('status', s => broadcast('status', s));
+scanner.on('scan', s => broadcast('overview', s.overview));
+scanner.on('news', () => broadcast('news', { fearGreed: news.fearGreed, articles: news.articles.slice(0, 60) }));
+trader.on('closed', rec => broadcast('trade:closed', rec));
+let posBusy = false;
+trader.on('update', async () => {
+  if (posBusy || !wss.clients.size) return;
+  posBusy = true;
+  try { broadcast('positions', await snapshotPositions()); } finally { posBusy = false; }
+});
+
+// ---------------- Telegram и автоторговля ----------------
+const fmt = x => (x >= 100 ? x.toFixed(2) : x >= 1 ? x.toFixed(4) : x.toPrecision(4));
+scanner.on('signal:new', async s => {
+  if (config.telegram.token && config.telegram.chatId) {
+    const text = `${s.side === 'LONG' ? '🟢 LONG' : '🔴 SHORT'} ${s.symbol} — ${s.confidence}%\nВход: ${fmt(s.entry)}\nSL: ${fmt(s.stopLoss)}  TP: ${fmt(s.takeProfit)}\n` +
+      s.factors.filter(x => Math.abs(x.score) > 0.3).slice(0, 5).map(x => `• ${x.name}: ${x.text}`).join('\n');
+    fetch(`https://api.telegram.org/bot${config.telegram.token}/sendMessage`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: config.telegram.chatId, text }),
+    }).catch(e => log.warn('[telegram]', e.message));
+  }
+  if (config.autoTrade && s.confidence >= config.autoTradeMinConfidence) {
+    openTrade({ signalId: s.id, source: 'auto' }).catch(e => log.warn('[auto]', e.message));
+  }
+});
+
+server.listen(config.port, '0.0.0.0', () => {
+  const ips = Object.values(os.networkInterfaces()).flat().filter(i => i && i.family === 'IPv4' && !i.internal).map(i => i.address);
+  console.log('\n================ ScalpRadar ================');
+  console.log(` Сайт на этом ПК:   http://localhost:${config.port}`);
+  ips.forEach(ip => console.log(` Для телефона:      http://${ip}:${config.port}`));
+  console.log(` Токен доступа:     ${config.apiToken}`);
+  console.log(` Торговля:          ${trader.mode}${trader.mode === 'bybit' ? (config.bybit.testnet ? ' (TESTNET)' : ' (РЕАЛЬНЫЙ СЧЁТ!)') : ' (виртуальный счёт)'}`);
+  console.log(` Данные рынка:      ${config.mock ? 'СИНТЕТИКА (--mock)' : 'Bybit'}`);
+  console.log(` Автоторговля:      ${config.autoTrade ? 'ВКЛ' : 'выкл'}`);
+  console.log('============================================\n');
+  scanner.start();
+});
+
+const shutdown = () => { scanner.stop(); scanner.store.flush(); trader.store?.flush?.(); process.exit(0); };
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);

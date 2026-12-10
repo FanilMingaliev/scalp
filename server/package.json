@@ -1,0 +1,17 @@
+{
+  "name": "scalp-radar-server",
+  "version": "2.0.0",
+  "description": "ScalpRadar: анализ рынка Bybit, поиск сделок, API для сайта и Android",
+  "type": "module",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "mock": "node src/server.js --mock",
+    "backtest": "node src/backtest.js",
+    "test": "node --test"
+  },
+  "engines": { "node": ">=18" },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

@@ -1,0 +1,36 @@
+name: Android APK
+
+on:
+  push:
+    paths: ['web/**', 'mobile/**', '.github/workflows/android.yml']
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: android-actions/setup-android@v3
+      - name: Подготовка Android-проекта
+        run: |
+          npm install
+          npm run prepare-android
+      - name: Сборка APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ScalpRadar-apk
+          path: mobile/android/app/build/outputs/apk/debug/app-debug.apk

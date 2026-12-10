@@ -1,0 +1,7 @@
+node_modules/
+server/.env
+server/data/*.json
+mobile/www/
+mobile/android/
+*.log
+.DS_Store
