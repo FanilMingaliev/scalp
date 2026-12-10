@@ -1,0 +1,11 @@
+InpTimeframe=5
+InpLookback=12
+InpK=2.5
+InpAtrPeriod=48
+InpLongOnly=true
+InpStopMult=2.0
+InpTpMult=1.5
+InpHoldBars=48
+InpRiskPercent=2.0
+InpFixedLots=0.01
+InpMagic=26121004
