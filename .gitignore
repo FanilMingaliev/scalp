@@ -7,3 +7,4 @@ mobile/android/
 .DS_Store
 server/data/history/
 mt5/research/data/
+server/data/journal/

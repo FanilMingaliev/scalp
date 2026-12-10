@@ -479,3 +479,9 @@ async function boot() {
 boot();
 
 if ('serviceWorker' in navigator && servedByServer) navigator.serviceWorker.register('sw.js').catch(() => {});
+
+// Журнал всех закрытых сделок (CSV, не обрезается и не стирается при сбросе счёта)
+document.querySelectorAll('.journal-link').forEach(a => a.addEventListener('click', e => {
+  e.preventDefault();
+  window.open(`${settings.server}/api/journal/${a.dataset.journal}.csv?token=${encodeURIComponent(settings.token)}`, '_blank');
+}));
