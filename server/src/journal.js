@@ -1,0 +1,42 @@
+// Журнал сделок: всё закрытое пишется в CSV и никогда не обрезается и не стирается
+// (в отличие от истории в paper.json, где хранится 300 последних и сброс счёта её очищает).
+// Файлы: data/journal/crypto.csv (крипта, paper или Bybit) и data/journal/mt5.csv (сделки MetaTrader).
+// Открываются в Excel с русской локалью: разделитель «;», десятичная запятая, время UTC.
+import fs from 'node:fs';
+import path from 'node:path';
+import { DATA_DIR } from './config.js';
+
+const DIR = path.join(DATA_DIR, 'journal');
+const COLS = {
+  crypto: ['closed_at_utc', 'opened_at_utc', 'mode', 'symbol', 'side', 'qty', 'entry', 'exit', 'stop', 'take', 'pnl_usdt', 'r', 'reason', 'source', 'signal_id', 'k'],
+  mt5: ['time_utc', 'ticket', 'symbol', 'side', 'volume', 'price', 'profit', 'magic', 'strategy'],
+};
+const MAGIC = { 26121001: 'US500 разворот', 26121002: 'DE40 NY ORB', 26121003: 'EURUSD Лондон', 26121004: 'XAUUSD разворот', 26121005: 'USTEC NY ORB' };
+
+const iso = t => (t ? new Date(+t).toISOString().replace('T', ' ').slice(0, 19) : '');
+const cell = v => { const s = v == null ? '' : typeof v === 'number' || /^-?\d+\.\d+$/.test(String(v)) ? String(v).replace('.', ',') : String(v); return /[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+
+function append(kind, row) {
+  try {
+    fs.mkdirSync(DIR, { recursive: true });
+    const file = path.join(DIR, `${kind}.csv`);
+    const head = fs.existsSync(file) ? '' : '﻿' + COLS[kind].join(';') + '\n';
+    fs.appendFileSync(file, head + COLS[kind].map(c => cell(row[c])).join(';') + '\n');
+  } catch (e) { console.error('[journal]', e.message); }
+}
+
+export function logCryptoTrade(rec, { mode, k } = {}) {
+  const risk = rec.stopLoss && rec.entryPrice ? Math.abs(rec.entryPrice - rec.stopLoss) * rec.qty : 0;
+  append('crypto', {
+    closed_at_utc: iso(rec.closedAt || Date.now()), opened_at_utc: iso(rec.openedAt), mode, symbol: rec.symbol, side: rec.side,
+    qty: rec.qty, entry: rec.entryPrice, exit: rec.exitPrice, stop: rec.stopLoss, take: rec.takeProfit,
+    pnl_usdt: rec.pnl != null ? (+rec.pnl).toFixed(4) : '', r: risk ? (rec.pnl / risk).toFixed(3) : '',
+    reason: rec.reason, source: rec.source, signal_id: rec.signalId, k,
+  });
+}
+
+export function logMt5Deal(d) {
+  append('mt5', { time_utc: iso(d.time), ticket: d.ticket, symbol: d.symbol, side: d.side, volume: d.volume, price: d.price, profit: d.profit, magic: d.magic, strategy: MAGIC[d.magic] || '' });
+}
+
+export function journalFile(kind) { return path.join(DIR, `${kind}.csv`); }

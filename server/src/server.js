@@ -11,6 +11,7 @@ import { NewsEngine } from './news.js';
 import { Scanner } from './scanner.js';
 import { PaperTrader, BybitTrader } from './trader.js';
 import { Mt5Bridge } from './mt5.js';
+import { logCryptoTrade, logMt5Deal, journalFile } from './journal.js';
 
 const log = {
   info: (...a) => console.log(new Date().toLocaleTimeString(), ...a),
@@ -131,6 +132,13 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'OPTIONS') return send(res, 204, {});
   if (!url.pathname.startsWith('/api/')) return serveStatic(res, url.pathname);
   if (!authorized(req, url)) return send(res, 401, { error: 'Неверный токен доступа' });
+  const jm = req.method === 'GET' && url.pathname.match(/^\/api\/journal\/(crypto|mt5)\.csv$/);
+  if (jm) {
+    const file = journalFile(jm[1]);
+    if (!fs.existsSync(file)) return send(res, 404, { error: 'Журнал пока пуст: закрытых сделок ещё не было' });
+    res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="scalpradar-${jm[1]}.csv"` });
+    return fs.createReadStream(file).pipe(res);
+  }
   for (const r of routes) {
     const m = r.method === req.method && url.pathname.match(r.re);
     if (!m) continue;
@@ -173,10 +181,10 @@ scanner.on('signal:update', s => broadcast('signal:update', s));
 scanner.on('status', s => broadcast('status', s));
 scanner.on('scan', s => broadcast('overview', s.overview));
 scanner.on('news', () => broadcast('news', { fearGreed: news.fearGreed, articles: news.articles.slice(0, 60) }));
-trader.on('closed', rec => broadcast('trade:closed', rec));
+trader.on('closed', rec => { logCryptoTrade(rec, { mode: trader.mode, k: config.reversalK }); broadcast('trade:closed', rec); });
 let mt5Timer = null;
 mt5.on('update', st => { clearTimeout(mt5Timer); mt5Timer = setTimeout(() => broadcast('mt5', st), 300); });
-mt5.on('deal', d => broadcast('mt5:deal', d));
+mt5.on('deal', d => { logMt5Deal(d); broadcast('mt5:deal', d); });
 mt5.on('signal', s => { log.info(`[mt5] сигнал ${s.side} ${s.symbol} z=${s.z}`); broadcast('mt5:signal', s); });
 let posBusy = false;
 trader.on('update', async () => {
@@ -193,7 +201,7 @@ setInterval(async () => {
       if (p.closeAt && p.closeAt <= Date.now()) {
         log.info(`[time-exit] закрываю ${p.symbol}: истекло время удержания`);
         const r = await trader.close(p.id);
-        if (trader.mode !== 'paper') broadcast('trade:closed', { ...p, reason: 'время', pnl: p.pnl, ...r });
+        if (trader.mode !== 'paper') { const rec = { ...p, reason: 'время', pnl: p.pnl, closedAt: Date.now(), ...r }; logCryptoTrade(rec, { mode: trader.mode, k: config.reversalK }); broadcast('trade:closed', rec); }
       }
     }
   } catch (e) { log.warn('[time-exit]', e.message); }

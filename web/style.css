@@ -161,3 +161,4 @@ body[data-mode="mt5"] .layout > .col[data-view="mt5"] { display: flex; grid-colu
 }
 body[data-mode="mt5"] .account, body[data-mode="mt5"] #mode-badge { visibility: hidden; }
 @media (max-width: 900px) { body[data-mode="mt5"] .account, body[data-mode="mt5"] #mode-badge { visibility: visible; } body[data-tab="mt5"] .account, body[data-tab="mt5"] #mode-badge { display: none; } }
+.journal-link { margin-left: 8px; color: var(--muted); }

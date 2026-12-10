@@ -143,6 +143,7 @@ npm run backtest -- BTCUSDT --source=bybit --days=30           # свечи на
 | `POST /api/trades/:id/close` | закрыть по рынку |
 | `PATCH /api/trades/:id` | изменить `{stopLoss, takeProfit}` |
 | `GET /api/positions`, `/api/account`, `/api/history`, `/api/stats` | позиции, счёт, история, статистика сигналов |
+| `GET /api/journal/crypto.csv`, `/api/journal/mt5.csv` | полный журнал закрытых сделок (CSV для Excel; не обрезается и не стирается при сбросе счёта; файлы в `server/data/journal/`) |
 | `GET /api/overview`, `/api/news`, `/api/candles?symbol=&interval=` | сканер, новости, свечи |
 | `WS /ws?token=` | события `signal:new`, `signal:update`, `positions`, `trade:closed`, `overview`, `news`, `status` |
 
