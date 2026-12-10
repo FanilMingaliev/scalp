@@ -6,3 +6,4 @@ mobile/android/
 *.log
 .DS_Store
 server/data/history/
+mt5/research/data/
