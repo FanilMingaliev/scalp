@@ -19,7 +19,7 @@
 //| Тестере («Каждый тик на основе реальных тиков») перед реалом.    |
 //+------------------------------------------------------------------+
 #property copyright "ScalpRadar"
-#property version   "1.01"
+#property version   "1.02"
 
 #include <Trade/Trade.mqh>
 
@@ -46,6 +46,7 @@ input string       InpExitTime   = "22:45";   // Время выхода
 input group "Риск"
 input double       InpRiskPercent = 1.0;      // Риск на сделку, % от средств
 input double       InpFixedLots   = 0.0;      // Фиксированный лот (0 = считать по риску)
+input double       InpMinLotRisk  = 0.0;      // Если расчётный лот меньше минимального: брать минимальный, пока риск не больше этого % (0 = пропускать)
 input int          InpMaxSpread   = 0;        // Макс. спред в пунктах (0 = не проверять)
 input ulong        InpMagic       = 26121002; // Magic number
 
@@ -109,6 +110,14 @@ double LotsForRisk(const double stopDist)
       lots = AccountInfoDouble(ACCOUNT_EQUITY) * InpRiskPercent / 100.0 / lossPerLot;
      }
    lots = MathFloor(lots / step) * step;
+   if(lots < vmin && InpFixedLots <= 0 && InpMinLotRisk > 0)
+     {
+      double tickSize  = SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_SIZE);
+      double tickValue = SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_VALUE_LOSS);
+      if(tickValue <= 0) tickValue = SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_VALUE);
+      double riskPct = stopDist / tickSize * tickValue * vmin / AccountInfoDouble(ACCOUNT_EQUITY) * 100.0;
+      if(riskPct <= InpMinLotRisk) { PrintFormat("ScalpRadar: минимальный лот, риск %.1f%%", riskPct); return vmin; }
+     }
    if(lots < vmin) return 0;
    return MathMin(lots, vmax);
   }
