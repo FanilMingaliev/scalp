@@ -63,3 +63,21 @@ test('Анализ и бэктест на синтетике работают', 
   const bt = runBacktest(await m.klines('BTCUSDT', '5', 1000), await m.klines('BTCUSDT', '15', 400));
   assert.ok(bt.trades > 0);
 });
+
+test('Разворот: обвал > 4σ за час даёт LONG, памп — не торгуем (longOnly)', async () => {
+  const { reversalSeries, reversalSignal } = await import('../src/strategy.js');
+  const mk = dir => {
+    const c = [];
+    let p = 100;
+    for (let i = 0; i < 300; i++) { const o = p; p = p * (1 + (i % 2 ? 0.001 : -0.001)); c.push({ time: i * 300, open: o, high: Math.max(o, p) * 1.0005, low: Math.min(o, p) * 0.9995, close: p, volume: 1 }); }
+    for (let i = 0; i < 12; i++) { const o = p; p = p * (1 + dir * 0.006); c.push({ time: (300 + i) * 300, open: o, high: Math.max(o, p), low: Math.min(o, p), close: p, volume: 1 }); }
+    return c;
+  };
+  const crash = mk(-1), s1 = reversalSignal(reversalSeries(crash), crash.length - 1);
+  assert.equal(s1.side, 'LONG');
+  assert.ok(s1.triggered);
+  assert.ok(s1.levels.stopLoss < s1.levels.entry && s1.levels.takeProfit > s1.levels.entry);
+  const pump = mk(1), s2 = reversalSignal(reversalSeries(pump), pump.length - 1);
+  assert.equal(s2.side, 'SHORT');
+  assert.equal(s2.triggered, false);
+});

@@ -114,6 +114,7 @@ export class PaperTrader extends EventEmitter {
       id: crypto.randomUUID(), symbol: req.symbol, side: req.side, qty: size.qty, entryPrice: price, markPrice: price,
       leverage, margin: size.margin, notional: size.notional, stopLoss: sl, takeProfit: tp,
       pnl: -price * size.qty * FEE, openedAt: Date.now(), signalId: req.signalId || null, source: req.source || 'manual',
+      closeAt: req.closeAt || null,
     };
     this.d.positions.push(pos);
     this.store.save();
@@ -125,7 +126,7 @@ export class PaperTrader extends EventEmitter {
     const p = this.d.positions.find(x => x.id === id || x.symbol === id);
     if (!p) throw new Error('Позиция не найдена');
     const px = await this.price(p.symbol);
-    return this._close(p, px, 'manual');
+    return this._close(p, px, p.closeAt && p.closeAt <= Date.now() ? 'время' : 'manual');
   }
 
   async update(id, { stopLoss, takeProfit }) {
@@ -201,7 +202,7 @@ export class BybitTrader extends EventEmitter {
       symbol: req.symbol, side: req.side === 'LONG' ? 'Buy' : 'Sell', qty: size.qty,
       stopLoss: roundTick(sl, inst.tickSize), takeProfit: roundTick(tp, inst.tickSize),
     });
-    this.meta.data.links[req.symbol] = { signalId: req.signalId || null, source: req.source || 'manual' };
+    this.meta.data.links[req.symbol] = { signalId: req.signalId || null, source: req.source || 'manual', closeAt: req.closeAt || null };
     this.meta.save();
     this.emit('update');
     return { id: req.symbol, orderId: r.orderId, symbol: req.symbol, side: req.side, qty: size.qty, entryPrice: price, stopLoss: sl, takeProfit: tp, leverage };

@@ -126,7 +126,7 @@ function renderSignals() {
       <div class="sig-actions">
         <button class="btn sm ${s.side === 'LONG' ? 'long' : 'short'}" data-act="open">Открыть</button>
         <button class="btn sm ghost" data-act="dismiss">Скрыть</button>
-        <span class="ttl">цена ${sign(moved)}${moved.toFixed(2)}% · риск ${s.riskPercent}% · ещё ${left} мин</span>
+        <span class="ttl">${s.strategy === 'reversal' ? 'разворот · держать до ' + s.holdMinutes + ' мин · ' : ''}цена ${sign(moved)}${moved.toFixed(2)}% · риск ${s.riskPercent}% · ещё ${left} мин</span>
       </div></div>`;
   }).join('');
   list.forEach(s => delete s._fresh);
@@ -156,7 +156,7 @@ function renderPositions() {
         <span class="pnl ${p.pnl >= 0 ? 'green' : 'red'}">${fmtUsd(p.pnl)}</span></div>
       <div class="pos-grid">
         <span><small>Вход</small>${fmtP(p.entryPrice)}</span><span><small>Сейчас</small>${fmtP(p.markPrice)}</span><span><small>Объём</small>${+p.qty.toPrecision(6)}</span>
-        <span class="red"><small>Стоп</small>${fmtP(p.stopLoss)}</span><span class="green"><small>Тейк</small>${fmtP(p.takeProfit)}</span><span><small>Маржа</small>${fmtUsd(p.margin)}</span>
+        <span class="red"><small>Стоп</small>${fmtP(p.stopLoss)}</span><span class="green"><small>Тейк</small>${fmtP(p.takeProfit)}</span><span><small>${p.closeAt ? 'Выход через' : 'Маржа'}</small>${p.closeAt ? Math.max(0, Math.round((p.closeAt - Date.now()) / 60000)) + ' мин' : fmtUsd(p.margin)}</span>
       </div>
       <div class="sig-actions">
         <button class="btn sm short" data-close="${esc(p.id)}">Закрыть по рынку</button>
@@ -172,7 +172,7 @@ async function loadHistory() {
     const pnl = h.reduce((s, x) => s + x.pnl, 0);
     const wins = h.filter(x => x.pnl > 0).length;
     $('#stats').textContent = h.length ? `сделок ${h.length} · win ${(wins / h.length * 100).toFixed(0)}% · ${fmtUsd(pnl)}` : '';
-    if (st.resolved) $('#stats').title = `Все сигналы: ${st.resolved} завершились, TP ${st.tp} / SL ${st.sl} (${st.winRate}%), ожидание ${st.expectancyR}R`;
+    if (st.resolved) $('#stats').title = `Все сигналы: ${st.resolved} завершились, TP ${st.tp} / SL ${st.sl} / по времени ${st.time}, прибыльных ${st.winRate}%, в среднем ${st.expectancyR}R`;
     $('#history').innerHTML = h.length ? h.slice(0, 40).map(x => `
       <div class="row"><span><b>${esc(x.symbol)}</b> <span class="side ${x.side}">${x.side}</span> <span class="muted">${esc(x.reason || '')}</span></span>
       <span class="mono ${x.pnl >= 0 ? 'green' : 'red'}">${fmtUsd(x.pnl)}</span></div>`).join('') : '<div class="empty">Пока пусто</div>';
@@ -252,7 +252,8 @@ function openSignalDialog(s) {
     const bal = state.account?.available || 0;
     const risk = bal * f.riskPercent.value / 100;
     const notional = risk / (s.riskPercent / 100);
-    $('#open-calc').textContent = bal ? `При стопе потеряете ≈ ${fmtUsd(risk)}, при тейке получите ≈ ${fmtUsd(risk * 2)}. Размер позиции ≈ ${fmtUsd(Math.min(notional, bal * f.leverage.value * 0.95))}.` : '';
+    const rr = Math.abs(s.takeProfit - s.entry) / Math.abs(s.entry - s.stopLoss);
+    $('#open-calc').textContent = bal ? `При стопе потеряете ≈ ${fmtUsd(risk)}, при тейке получите ≈ ${fmtUsd(risk * rr)}.${s.holdMinutes ? ` Сделка закроется сама через ${s.holdMinutes} мин.` : ''} Размер позиции ≈ ${fmtUsd(Math.min(notional, bal * f.leverage.value * 0.95))}.` : '';
   };
   f.oninput = calc; calc();
   d.showModal();

@@ -58,6 +58,7 @@ export const config = {
   extraSymbols: list('EXTRA_SYMBOLS'),
   excludeSymbols: list('EXCLUDE_SYMBOLS'),
   scanIntervalSec: num('SCAN_INTERVAL_SEC', 30),
+  strategy: env('STRATEGY', 'reversal'), // reversal | score | both
   minConfidence: num('MIN_CONFIDENCE', 40),
   signalTtlMin: num('SIGNAL_TTL_MIN', 15),
 
@@ -65,6 +66,7 @@ export const config = {
   defaultLeverage: num('DEFAULT_LEVERAGE', 10),
   paperStartBalance: num('PAPER_START_BALANCE', 10000),
 
+  timeExit: bool('TIME_EXIT', 'true'),
   autoTrade: bool('AUTO_TRADE', 'false'),
   autoTradeMinConfidence: num('AUTO_TRADE_MIN_CONFIDENCE', 65),
   maxOpenPositions: num('MAX_OPEN_POSITIONS', 3),

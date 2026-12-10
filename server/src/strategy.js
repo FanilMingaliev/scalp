@@ -19,9 +19,14 @@ export function buildSeries(candles) {
 
 // Индекс последней 15м свечи, полностью закрытой к моменту закрытия 5м свечи i5
 export function alignIndex(series15, closeTime) {
+  // бинарный поиск: последняя свеча с time + 900 <= closeTime
   const c = series15.candles;
-  for (let j = c.length - 1; j >= 0; j--) if (c[j].time + 900 <= closeTime) return j;
-  return -1;
+  let lo = 0, hi = c.length - 1, ans = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (c[mid].time + 900 <= closeTime) { ans = mid; lo = mid + 1; } else hi = mid - 1;
+  }
+  return ans;
 }
 
 const f = (key, name, weight, score, text) => ({ key, name, weight, score: clamp(score), text });
@@ -208,5 +213,45 @@ export function analyze({ s5, s15, c1, ctx, minConfidence }) {
     actionable: confidence >= minConfidence && vetoes.length === 0,
     levels: levels(s5, i, side, price),
     atrPct, rsi: rsiV,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Стратегия «Разворот после резкого движения» (основная, проверена на истории 2024–2025).
+// Если за последний час цена ушла дальше, чем на K «нормальных часовых отклонений»
+// (ATR 5м за 4 часа × √12), входим ПРОТИВ движения и держим до 1 часа.
+// Стоп = 3 × ожидаемого часового хода, тейк = 1 × стоп. Выход по времени — через 60 минут.
+// ---------------------------------------------------------------------------
+// longOnly: на истории покупки после обвалов в плюсе оба года, а шорты после пампов — в минусе
+export const REVERSAL = { lookback: 12, k: 4, holdBars: 12, stopMult: 3, tpMult: 1, atrPeriod: 48, longOnly: true };
+
+export function reversalSeries(candles, p = REVERSAL) {
+  return { candles, atr: atr(candles, p.atrPeriod) };
+}
+
+// i — индекс последней ЗАКРЫТОЙ 5м свечи
+export function reversalSignal(rs, i, price = null, p = REVERSAL) {
+  const c = rs.candles;
+  if (i < p.lookback || rs.atr[i] == null) return null;
+  const sigma = rs.atr[i] * Math.sqrt(p.lookback);
+  const move = c[i].close - c[i - p.lookback].close;
+  const z = move / sigma;
+  const side = z < 0 ? 'LONG' : 'SHORT';
+  const entry = price ?? c[i].close;
+  const stopDist = p.stopMult * rs.atr[i] * Math.sqrt(p.holdBars);
+  const dir = side === 'LONG' ? 1 : -1;
+  return {
+    z, side, triggered: Math.abs(z) >= p.k && !(p.longOnly && side === 'SHORT'),
+    // уверенность: 4σ → 60%, 6σ и больше → 100%
+    confidence: Math.round(Math.max(0, Math.min(100, 60 + (Math.abs(z) - p.k) * 20))),
+    movePct: (move / c[i - p.lookback].close) * 100,
+    levels: {
+      entry,
+      stopLoss: entry - dir * stopDist,
+      takeProfit: entry + dir * stopDist * p.tpMult,
+      takeProfit1: entry + dir * stopDist * p.tpMult * 0.5,
+      riskPercent: (stopDist / entry) * 100,
+    },
+    holdMinutes: p.holdBars * 5,
   };
 }

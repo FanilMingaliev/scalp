@@ -78,6 +78,7 @@ async function openTrade(body) {
     if (!s) throw new Error('Сигнал не найден');
     if (s.status !== 'active') throw new Error(`Сигнал уже неактуален (${s.status})`);
     req = { symbol: s.symbol, side: s.side, stopLoss: s.stopLoss, takeProfit: s.takeProfit, refPrice: s.currentPrice || s.entry, source: 'signal', ...body };
+    if (s.holdMinutes && config.timeExit) req.closeAt = Date.now() + s.holdMinutes * 60e3;
   }
   if (!req.symbol || !['LONG', 'SHORT'].includes(req.side)) throw new Error('Нужны symbol и side (LONG/SHORT)');
   req.symbol = String(req.symbol).toUpperCase();
@@ -171,6 +172,20 @@ trader.on('update', async () => {
   posBusy = true;
   try { broadcast('positions', await snapshotPositions()); } finally { posBusy = false; }
 });
+
+// ---------------- Выход по времени ----------------
+// Сделки по стратегии разворота закрываются через holdMinutes, если не сработали стоп/тейк
+setInterval(async () => {
+  try {
+    for (const p of await trader.positions()) {
+      if (p.closeAt && p.closeAt <= Date.now()) {
+        log.info(`[time-exit] закрываю ${p.symbol}: истекло время удержания`);
+        const r = await trader.close(p.id);
+        if (trader.mode !== 'paper') broadcast('trade:closed', { ...p, reason: 'время', pnl: p.pnl, ...r });
+      }
+    }
+  } catch (e) { log.warn('[time-exit]', e.message); }
+}, 15000).unref();
 
 // ---------------- Telegram и автоторговля ----------------
 const fmt = x => (x >= 100 ? x.toFixed(2) : x >= 1 ? x.toFixed(4) : x.toPrecision(4));

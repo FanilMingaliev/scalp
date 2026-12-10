@@ -1,7 +1,7 @@
 // Движок: раз в N секунд проходит по списку монет, считает факторы и публикует сигналы
 import { EventEmitter } from 'node:events';
 import crypto from 'node:crypto';
-import { buildSeries, analyze, technicalFactors } from './strategy.js';
+import { buildSeries, analyze, technicalFactors, reversalSeries, reversalSignal } from './strategy.js';
 import { JsonStore } from './store.js';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -122,7 +122,8 @@ export class Scanner extends EventEmitter {
         btcTrend, isBtc: symbol === 'BTCUSDT', news: this.news.sentimentFor(symbol), fearGreed: this.news.fearGreed,
       };
       const res = analyze({ s5: data.s5, s15: data.s15, c1: data.c1, ctx, minConfidence: this.config.minConfidence });
-      return res ? { symbol, price, change24h: t?.change24h, ...res } : null;
+      const rev = reversalSignal(reversalSeries(c5), c5.length - 1, price);
+      return res ? { symbol, price, change24h: t?.change24h, ...res, rev } : null;
     });
 
     const now = Date.now();
@@ -131,8 +132,11 @@ export class Scanner extends EventEmitter {
       this.overview.set(r.symbol, {
         symbol: r.symbol, price: r.price, change24h: r.change24h, side: r.side, confidence: r.confidence,
         score: r.score, vetoes: r.vetoes, rsi: r.rsi, atrPct: r.atrPct, updatedAt: now,
+        revZ: r.rev ? +r.rev.z.toFixed(2) : null, move1h: r.rev ? +r.rev.movePct.toFixed(2) : null,
       });
-      if (r.actionable) this.upsertSignal(r, now);
+      const mode = this.config.strategy;
+      if (r.rev?.triggered && (mode === 'reversal' || mode === 'both')) this.upsertSignal(this.fromReversal(r), now);
+      else if (r.actionable && (mode === 'score' || mode === 'both')) this.upsertSignal({ ...r, strategy: 'score' }, now);
     }
 
     // 3. Истечение / отмена сигналов
@@ -144,18 +148,22 @@ export class Scanner extends EventEmitter {
       if (px && ((s.side === 'LONG' && px <= s.stopLoss) || (s.side === 'SHORT' && px >= s.stopLoss))) {
         s.status = 'invalidated'; s.note = 'цена ушла за стоп до входа'; this.emit('signal:update', s); continue;
       }
-      if (ov && ov.side !== s.side && ov.confidence >= this.config.minConfidence) {
+      if (s.strategy !== 'reversal' && ov && ov.side !== s.side && ov.confidence >= this.config.minConfidence) {
         s.status = 'invalidated'; s.note = 'анализ развернулся'; this.emit('signal:update', s);
       }
     }
-    // 4. Статистика: чем бы закончился каждый сигнал (TP или SL первым, окно 2 часа)
+    // 4. Статистика: чем закончился бы каждый сигнал (TP, SL или выход по времени), в R
     for (const s of this.signals) {
-      if (s.outcome || now - s.createdAt > 2 * 3600e3) { if (!s.outcome) s.outcome = 'timeout'; continue; }
+      if (s.outcome) continue;
       const px = this.overview.get(s.symbol)?.price;
-      if (!px) continue;
-      const long = s.side === 'LONG';
-      if (long ? px >= s.takeProfit : px <= s.takeProfit) s.outcome = 'tp';
-      else if (long ? px <= s.stopLoss : px >= s.stopLoss) s.outcome = 'sl';
+      const window = (s.holdMinutes || 120) * 60e3;
+      const dir = s.side === 'LONG' ? 1 : -1;
+      const risk = Math.abs(s.entry - s.stopLoss);
+      if (!px) { if (now - s.createdAt > window * 2) s.outcome = 'unknown'; continue; }
+      const r = (dir * (px - s.entry)) / risk;
+      if (dir * (px - s.takeProfit) >= 0) { s.outcome = 'tp'; s.resultR = +(Math.abs(s.takeProfit - s.entry) / risk).toFixed(2); }
+      else if (dir * (px - s.stopLoss) <= 0) { s.outcome = 'sl'; s.resultR = -1; }
+      else if (now - s.createdAt >= window) { s.outcome = 'time'; s.resultR = +r.toFixed(2); }
     }
     // Храним последние 500 сигналов
     if (this.signals.length > 500) this.store.data.signals = this.signals.slice(-500);
@@ -164,8 +172,18 @@ export class Scanner extends EventEmitter {
     this.emit('scan', { at: now, overview: [...this.overview.values()] });
   }
 
+  // Сигнал разворота: уровни и уверенность из правила, факторы — как справочный контекст
+  fromReversal(r) {
+    const v = r.rev;
+    const f = {
+      key: 'reversal', name: 'Резкое движение', weight: 0, score: v.side === 'LONG' ? 1 : -1,
+      text: `${v.movePct >= 0 ? '+' : ''}${v.movePct.toFixed(2)}% за час = ${Math.abs(v.z).toFixed(1)}σ, ждём откат`,
+    };
+    return { ...r, strategy: 'reversal', side: v.side, confidence: v.confidence, score: v.z, levels: v.levels, holdMinutes: v.holdMinutes, factors: [f, ...r.factors] };
+  }
+
   upsertSignal(r, now) {
-    const ttl = this.config.signalTtlMin * 60e3;
+    const ttl = (r.strategy === 'reversal' ? 10 : this.config.signalTtlMin) * 60e3;
     const existing = this.signals.find(s => s.status === 'active' && s.symbol === r.symbol && s.side === r.side);
     const payload = {
       confidence: r.confidence, score: +r.score.toFixed(3), currentPrice: r.price,
@@ -181,6 +199,7 @@ export class Scanner extends EventEmitter {
       id: crypto.randomUUID(), symbol: r.symbol, side: r.side, status: 'active',
       entry: r.levels.entry, stopLoss: r.levels.stopLoss, takeProfit: r.levels.takeProfit,
       takeProfit1: r.levels.takeProfit1, riskPercent: +r.levels.riskPercent.toFixed(3),
+      strategy: r.strategy, holdMinutes: r.holdMinutes || null,
       createdAt: now, expiresAt: now + ttl, ...payload,
     };
     this.signals.push(sig);
@@ -190,13 +209,14 @@ export class Scanner extends EventEmitter {
   }
 
   stats() {
-    const done = this.signals.filter(s => s.outcome === 'tp' || s.outcome === 'sl');
-    const tp = done.filter(s => s.outcome === 'tp').length;
+    const done = this.signals.filter(s => s.resultR != null);
+    const sum = done.reduce((t, s) => t + s.resultR, 0);
+    const wins = done.filter(s => s.resultR > 0).length;
     return {
-      total: this.signals.length, resolved: done.length, tp, sl: done.length - tp,
-      winRate: done.length ? +(tp / done.length * 100).toFixed(1) : null,
-      // при цели 1:2 безубыточность = 33.3% прибыльных
-      expectancyR: done.length ? +((tp * 2 - (done.length - tp)) / done.length).toFixed(2) : null,
+      total: this.signals.length, resolved: done.length,
+      tp: done.filter(s => s.outcome === 'tp').length, sl: done.filter(s => s.outcome === 'sl').length, time: done.filter(s => s.outcome === 'time').length,
+      winRate: done.length ? +(wins / done.length * 100).toFixed(1) : null,
+      expectancyR: done.length ? +(sum / done.length).toFixed(2) : null,
     };
   }
 
