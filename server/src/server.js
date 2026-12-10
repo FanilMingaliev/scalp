@@ -10,6 +10,7 @@ import { MockMarket } from './mock.js';
 import { NewsEngine } from './news.js';
 import { Scanner } from './scanner.js';
 import { PaperTrader, BybitTrader } from './trader.js';
+import { Mt5Bridge } from './mt5.js';
 
 const log = {
   info: (...a) => console.log(new Date().toLocaleTimeString(), ...a),
@@ -21,6 +22,7 @@ const log = {
 const market = config.mock ? new MockMarket() : new BybitClient();
 const news = new NewsEngine({ mock: config.mock, log });
 const scanner = new Scanner({ market, news, config, log });
+const mt5 = new Mt5Bridge();
 
 let trader;
 if (config.tradingMode === 'bybit' && !config.mock) {
@@ -112,6 +114,11 @@ route('POST', '/api/trades/:id/close', async p => {
   return r;
 });
 route('PATCH', '/api/trades/:id', async (p, _u, body) => trader.update(decodeURIComponent(p.id), body));
+// MetaTrader 5: советник шлёт отчёт и получает команды
+route('POST', '/api/mt5/report', async (_p, _u, body) => mt5.report(body));
+route('GET', '/api/mt5', async () => mt5.state());
+route('POST', '/api/mt5/pause', async (_p, _u, body) => mt5.setPaused(body.paused));
+route('POST', '/api/mt5/close', async (_p, _u, body) => mt5.close(body.ticket));
 route('POST', '/api/paper/reset', async () => { await trader.reset(); return { ok: true }; });
 route('GET', '/api/candles', async (_p, url) => {
   const symbol = (url.searchParams.get('symbol') || 'BTCUSDT').toUpperCase();
@@ -158,6 +165,7 @@ async function snapshotPositions() {
 wss.on('connection', async ws => {
   ws.send(JSON.stringify({ type: 'hello', data: { status: scanner.getStatus(), signals: scanner.activeSignals() } }));
   ws.send(JSON.stringify({ type: 'positions', data: await snapshotPositions() }));
+  ws.send(JSON.stringify({ type: 'mt5', data: mt5.state() }));
 });
 
 scanner.on('signal:new', s => broadcast('signal:new', s));
@@ -166,6 +174,10 @@ scanner.on('status', s => broadcast('status', s));
 scanner.on('scan', s => broadcast('overview', s.overview));
 scanner.on('news', () => broadcast('news', { fearGreed: news.fearGreed, articles: news.articles.slice(0, 60) }));
 trader.on('closed', rec => broadcast('trade:closed', rec));
+let mt5Timer = null;
+mt5.on('update', st => { clearTimeout(mt5Timer); mt5Timer = setTimeout(() => broadcast('mt5', st), 300); });
+mt5.on('deal', d => broadcast('mt5:deal', d));
+mt5.on('signal', s => { log.info(`[mt5] сигнал ${s.side} ${s.symbol} z=${s.z}`); broadcast('mt5:signal', s); });
 let posBusy = false;
 trader.on('update', async () => {
   if (posBusy || !wss.clients.size) return;
@@ -215,6 +227,6 @@ server.listen(config.port, '0.0.0.0', () => {
   scanner.start();
 });
 
-const shutdown = () => { scanner.stop(); scanner.store.flush(); trader.store?.flush?.(); process.exit(0); };
+const shutdown = () => { scanner.stop(); scanner.store.flush(); mt5.store.flush(); trader.store?.flush?.(); process.exit(0); };
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);

@@ -69,6 +69,9 @@ function connectWs() {
       case 'status': renderStatus(data); break;
       case 'overview': state.overview = data; renderOverview(); break;
       case 'news': renderNews(data); break;
+      case 'mt5': state.mt5 = data; renderMt5(); break;
+      case 'mt5:deal': toast(`MT5: ${data.symbol} закрыта, ${data.profit >= 0 ? '+' : ''}${data.profit.toFixed(2)} ${state.mt5?.account?.currency || ''}`, data.profit >= 0 ? 'ok' : 'err'); break;
+      case 'mt5:signal': notifySignal({ id: 'mt5-' + data.symbol + Date.now(), side: data.side, symbol: data.symbol + ' (MT5)', confidence: Math.round(Math.min(100, 60 + (Math.abs(data.z) - data.k) * 20)), entry: NaN }); break;
     }
   };
 }
@@ -199,6 +202,73 @@ function renderNews(d) {
       <a href="${esc(url)}" target="_blank" rel="noopener">${esc(a.title)}</a></div>`;
   }).join('') || '<div class="empty">Новостей нет</div>';
 }
+
+// ---------- MetaTrader 5 ----------
+function renderMt5() {
+  const m = state.mt5;
+  if (!m) return;
+  $('#mt5-dot').className = 'dot ' + (m.online ? 'ok' : m.lastReport ? 'err' : '');
+  const st = $('#mt5-status');
+  st.textContent = m.online ? (m.paused ? 'на паузе' : 'советник работает') : m.lastReport ? `нет связи с ${new Date(m.lastReport).toLocaleTimeString('ru-RU')}` : 'нет связи';
+  st.className = 'badge ' + (m.online && !m.paused ? '' : 'test');
+  $('#mt5-pause').textContent = m.paused ? 'Снять с паузы' : 'Пауза советника';
+  $('#mt5-pause').className = 'btn sm ' + (m.paused ? 'long' : 'ghost');
+  $('#mt5-charts').textContent = m.charts?.length ? 'графики: ' + m.charts.join(', ') : '';
+  const a = m.account, cur = a?.currency || '';
+  const money = x => x == null ? '—' : `${x.toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${esc(cur)}`;
+  if (a) $('#mt5-account').innerHTML = `
+    <div style="margin-bottom:8px">Счёт <b>${esc(a.login)}</b> · ${esc(a.server)} · 1:${esc(a.leverage)} ${a.demo ? '<span class="badge test">ДЕМО</span>' : '<span class="badge live">РЕАЛЬНЫЙ</span>'}</div>
+    <div class="kv"><span><small>Баланс</small>${money(a.balance)}</span><span><small>Средства</small>${money(a.equity)}</span><span><small>Свободная маржа</small>${money(a.freeMargin)}</span></div>`;
+
+  $('#mt5-signals').innerHTML = (m.signals || []).map(sg => {
+    const w = Math.min(Math.abs(sg.z) / (sg.k * 1.5), 1) * 50, hit = sg.triggered;
+    const style = sg.z < 0 ? `right:50%;width:${w}%;background:var(--short)` : `left:50%;width:${w}%;background:var(--long)`;
+    const mark = (sg.k / (sg.k * 1.5)) * 50;
+    return `<div class="row"><b style="min-width:80px">${esc(sg.symbol)}</b>
+      <div class="zbar"><i style="${style}"></i><b style="left:${50 - mark}%"></b>${sg.longOnly ? '' : `<b style="left:${50 + mark}%"></b>`}</div>
+      <span class="mono ${hit ? (sg.side === 'LONG' ? 'green' : 'red') : 'muted'}">${sg.z >= 0 ? '+' : ''}${(+sg.z).toFixed(2)}σ${hit ? ' · ' + sg.side : ''}</span></div>`;
+  }).join('') || '<div class="empty">Нет данных. Каждый график с советником появится здесь.</div>';
+
+  const ps = m.positions || [];
+  $('#mt5-pos-count').textContent = ps.length;
+  $('#mt5-positions').innerHTML = ps.map(p => `
+    <div class="pos ${p.side}">
+      <div class="sig-top"><div><span class="sig-sym">${esc(p.symbol)}</span><span class="side ${p.side}">${p.side} ${(+p.volume).toFixed(2)}</span>${String(p.magic) === '26121001' ? ' <span class="badge">ScalpRadar</span>' : ''}</div>
+        <span class="pnl ${p.profit >= 0 ? 'green' : 'red'}">${p.profit >= 0 ? '+' : ''}${money(p.profit)}</span></div>
+      <div class="pos-grid">
+        <span><small>Вход</small>${esc(p.priceOpen)}</span><span><small>Сейчас</small>${esc(p.priceCurrent)}</span><span><small>Открыта</small>${new Date(p.time).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}</span>
+        <span class="red"><small>Стоп</small>${+p.sl ? esc(p.sl) : '—'}</span><span class="green"><small>Тейк</small>${+p.tp ? esc(p.tp) : '—'}</span><span><small>Тикет</small>${esc(p.ticket)}</span>
+      </div>
+      <div class="sig-actions"><button class="btn sm short" data-mt5close="${esc(p.ticket)}">Закрыть</button></div>
+    </div>`).join('') || '<div class="empty">Нет открытых позиций</div>';
+
+  const ds = m.deals || [];
+  const sum = ds.reduce((t, d) => t + d.profit, 0), wins = ds.filter(d => d.profit > 0).length;
+  $('#mt5-stats').textContent = ds.length ? `сделок ${ds.length} · win ${(wins / ds.length * 100).toFixed(0)}% · ${sum >= 0 ? '+' : ''}${sum.toFixed(2)} ${cur}` : '';
+  $('#mt5-deals').innerHTML = ds.slice(0, 50).map(d => `
+    <div class="row"><span><b>${esc(d.symbol)}</b> <span class="side ${d.side}">${d.side}</span> <span class="muted">${new Date(d.time).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</span></span>
+    <span class="mono ${d.profit >= 0 ? 'green' : 'red'}">${d.profit >= 0 ? '+' : ''}${d.profit.toFixed(2)}</span></div>`).join('') || '<div class="empty">Пока пусто</div>';
+}
+
+$('#mt5-pause').addEventListener('click', async () => {
+  try { state.mt5 = { ...state.mt5, ...(await api('/api/mt5/pause', { method: 'POST', body: { paused: !state.mt5?.paused } })) }; renderMt5(); toast(state.mt5.paused ? 'Советник на паузе: новые сделки не открываются' : 'Советник снова торгует', 'ok'); }
+  catch (e) { toast(e.message, 'err'); }
+});
+$('#mt5-positions').addEventListener('click', async e => {
+  const t = e.target.dataset.mt5close;
+  if (!t || !confirm(`Закрыть позицию MT5 #${t}?`)) return;
+  e.target.disabled = true;
+  try { await api('/api/mt5/close', { method: 'POST', body: { ticket: t } }); toast('Команда отправлена советнику, позиция закроется в течение нескольких секунд', 'ok'); }
+  catch (err) { toast(err.message, 'err'); e.target.disabled = false; }
+});
+
+function setMode(mode) {
+  document.body.dataset.mode = mode;
+  localStorage.setItem('sr_mode', mode);
+  document.querySelectorAll('#mode-seg button').forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
+  if (mode === 'crypto') setTimeout(loadChart, 50);
+}
+$('#mode-seg').addEventListener('click', e => { const b = e.target.closest('button'); if (b) setMode(b.dataset.mode); });
 
 // ---------- График ----------
 let chart, candleSeries, priceLines = [];
@@ -360,7 +430,7 @@ $('#settings-dialog').addEventListener('close', () => {
 
 // ---------- Уведомления ----------
 async function notifySignal(s) {
-  const text = `${s.side} ${s.symbol} · ${s.confidence}% · вход ${fmtP(s.entry)}`;
+  const text = `${s.side} ${s.symbol} · ${s.confidence}%${isNaN(s.entry) ? '' : ` · вход ${fmtP(s.entry)}`}`;
   toast('Новый сигнал: ' + text);
   if (localStorage.getItem('sr_notify') !== '1') return;
   const LN = window.Capacitor?.Plugins?.LocalNotifications;
@@ -385,18 +455,21 @@ const updateNotifyBtn = () => { $('#notify-btn').style.opacity = localStorage.ge
 // ---------- Старт ----------
 async function boot() {
   setTab('signals');
+  setMode(localStorage.getItem('sr_mode') || 'crypto');
   updateNotifyBtn();
   initChart();
   if (!settings.server) { openSettings(); return; }
   try {
     const [st, ov, nw] = await Promise.all([api('/api/status'), api('/api/overview'), api('/api/news')]);
     renderStatus(st); state.overview = ov; renderOverview(); renderNews(nw);
+    api('/api/mt5').then(m => { state.mt5 = m; renderMt5(); }).catch(() => {});
   } catch (e) {
     toast('Нет связи с сервером: ' + e.message, 'err');
     if (/токен|401/i.test(e.message) || isNative) openSettings();
   }
   connectWs(); loadChart(); loadHistory();
   setInterval(renderSignals, 30000);           // обновить таймеры «ещё N мин»
+  setInterval(() => { if (document.visibilityState === 'visible') api('/api/mt5').then(m => { state.mt5 = m; renderMt5(); }).catch(() => {}); }, 15000);
   setInterval(() => { if (document.visibilityState === 'visible') loadChart(); }, 20000);
 }
 boot();

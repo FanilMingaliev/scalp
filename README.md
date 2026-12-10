@@ -159,7 +159,7 @@ server/   сервер анализа и торговли (Node.js, одна з�
   src/backtest.js    проверка на истории
   src/history.js     загрузка истории (Binance-архив, Bybit)
 web/      интерфейс (сайт и содержимое Android-приложения)
-mt5/      советник для MetaTrader 5 (та же стратегия разворота)
+mt5/      советник для MetaTrader 5 (та же стратегия разворота) + отчёты на сайт, раздел «MetaTrader»
 tradingview/ стратегия на Pine Script с алертами
 mobile/   Android-обёртка (Capacitor)
 legacy/   прежняя версия (всё работало в браузере)
