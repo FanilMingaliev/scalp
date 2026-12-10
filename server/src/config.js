@@ -59,6 +59,7 @@ export const config = {
   excludeSymbols: list('EXCLUDE_SYMBOLS'),
   scanIntervalSec: num('SCAN_INTERVAL_SEC', 30),
   strategy: env('STRATEGY', 'reversal'), // reversal | score | both
+  reversalK: num('REVERSAL_K', 4),       // порог разворота в сигмах (меньше = больше сделок)
   minConfidence: num('MIN_CONFIDENCE', 40),
   signalTtlMin: num('SIGNAL_TTL_MIN', 15),
 

@@ -1,7 +1,7 @@
 // Движок: раз в N секунд проходит по списку монет, считает факторы и публикует сигналы
 import { EventEmitter } from 'node:events';
 import crypto from 'node:crypto';
-import { buildSeries, analyze, technicalFactors, reversalSeries, reversalSignal } from './strategy.js';
+import { buildSeries, analyze, technicalFactors, reversalSeries, reversalSignal, REVERSAL } from './strategy.js';
 import { JsonStore } from './store.js';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -122,7 +122,7 @@ export class Scanner extends EventEmitter {
         btcTrend, isBtc: symbol === 'BTCUSDT', news: this.news.sentimentFor(symbol), fearGreed: this.news.fearGreed,
       };
       const res = analyze({ s5: data.s5, s15: data.s15, c1: data.c1, ctx, minConfidence: this.config.minConfidence });
-      const rev = reversalSignal(reversalSeries(c5), c5.length - 1, price);
+      const rev = reversalSignal(reversalSeries(c5), c5.length - 1, price, { ...REVERSAL, k: this.config.reversalK || REVERSAL.k });
       return res ? { symbol, price, change24h: t?.change24h, ...res, rev } : null;
     });
 
