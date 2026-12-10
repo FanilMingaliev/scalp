@@ -19,7 +19,7 @@
 //| Тестере («Каждый тик на основе реальных тиков») перед реалом.    |
 //+------------------------------------------------------------------+
 #property copyright "ScalpRadar"
-#property version   "1.00"
+#property version   "1.01"
 
 #include <Trade/Trade.mqh>
 
@@ -145,6 +145,18 @@ bool DayRange(const datetime dayStart, double &hi, double &lo)
       hi = MathMax(hi, r[i].high); lo = MathMin(lo, r[i].low);
      }
    return hi > lo && hi > -DBL_MAX;
+  }
+
+//--- был ли пробой на закрытых свечах окна входа до свечи lastBar
+bool EarlierBreakToday(const datetime dayStart, const datetime lastBar)
+  {
+   datetime from = dayStart + g_es * 60;
+   if(lastBar <= from) return false;
+   MqlRates r[];
+   int n = CopyRates(_Symbol, PERIOD_M5, from, lastBar - 1, r);
+   for(int i = 0; i < n; i++)
+      if(r[i].time < lastBar && (r[i].close > g_hi || r[i].close < g_lo)) return true;
+   return false;
   }
 
 //--- ---------- Связь с сайтом (тот же формат, что у ScalpRadarReversal) ----------
@@ -284,6 +296,9 @@ void OnTick()
    if(hm < g_es || hm >= g_ee) return;              // вне окна входа
    if(g_tradedDay == day || !(g_hi > g_lo)) return; // одна попытка в день
    if(HasPosition(ticket)) return;
+
+   // после перезапуска советника: если пробой сегодня уже был на более ранней свече, день пропускаем
+   if(EarlierBreakToday(dayStart, t)) { g_tradedDay = day; return; }
 
    bool buy  = last[0].close > g_hi;
    bool sell = last[0].close < g_lo;
