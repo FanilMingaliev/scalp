@@ -60,6 +60,7 @@ export const config = {
   scanIntervalSec: num('SCAN_INTERVAL_SEC', 30),
   strategy: env('STRATEGY', 'reversal'), // reversal | score | both
   reversalK: num('REVERSAL_K', 4),       // порог разворота в сигмах (меньше = больше сделок)
+  reversalShorts: bool('REVERSAL_SHORTS', 'false'), // шорт после резкого роста (на истории 2024–2025 убыточен)
   minConfidence: num('MIN_CONFIDENCE', 40),
   signalTtlMin: num('SIGNAL_TTL_MIN', 15),
 

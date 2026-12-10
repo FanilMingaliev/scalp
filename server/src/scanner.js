@@ -122,7 +122,7 @@ export class Scanner extends EventEmitter {
         btcTrend, isBtc: symbol === 'BTCUSDT', news: this.news.sentimentFor(symbol), fearGreed: this.news.fearGreed,
       };
       const res = analyze({ s5: data.s5, s15: data.s15, c1: data.c1, ctx, minConfidence: this.config.minConfidence });
-      const rev = reversalSignal(reversalSeries(c5), c5.length - 1, price, { ...REVERSAL, k: this.config.reversalK || REVERSAL.k });
+      const rev = reversalSignal(reversalSeries(c5), c5.length - 1, price, { ...REVERSAL, k: this.config.reversalK || REVERSAL.k, longOnly: !this.config.reversalShorts });
       return res ? { symbol, price, change24h: t?.change24h, ...res, rev } : null;
     });
 
