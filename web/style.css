@@ -141,3 +141,23 @@ dialog h3 { margin: 0; }
 .col > .panel:not(.grow):not(.chart-panel) { flex-shrink: 0; }
 .col.center .chart-panel { min-height: 380px; }
 @media (max-width: 900px) { #fg-badge { display: none; } .brand b { display: none; } }
+
+/* ---------- Раздел MetaTrader ---------- */
+.mode-seg button { display: inline-flex; align-items: center; gap: 6px; }
+.mode-seg .dot { width: 7px; height: 7px; }
+.col[data-view="mt5"] { display: none; }
+body[data-mode="mt5"] .layout > .col:not([data-view="mt5"]) { display: none; }
+body[data-mode="mt5"] .layout > .col[data-view="mt5"] { display: flex; grid-column: 1 / -1; }
+.mt5-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-content: start; }
+.kv { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; font-family: var(--mono); }
+.kv small { display: block; color: var(--muted); font-family: system-ui; font-size: 11px; }
+.zbar { height: 6px; background: var(--line); border-radius: 3px; position: relative; flex: 1; margin: 0 8px; min-width: 60px; }
+.zbar i { position: absolute; top: 0; bottom: 0; border-radius: 3px; }
+.zbar b { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--warn); }
+@media (max-width: 900px) {
+  .mode-seg { display: none; }
+  .mt5-grid { grid-template-columns: 1fr; }
+  body[data-tab="mt5"] .col[data-view="mt5"] { display: flex !important; }
+}
+body[data-mode="mt5"] .account, body[data-mode="mt5"] #mode-badge { visibility: hidden; }
+@media (max-width: 900px) { body[data-mode="mt5"] .account, body[data-mode="mt5"] #mode-badge { visibility: visible; } body[data-tab="mt5"] .account, body[data-tab="mt5"] #mode-badge { display: none; } }

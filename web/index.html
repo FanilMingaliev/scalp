@@ -13,6 +13,9 @@
 <body>
   <header class="topbar">
     <div class="brand"><span class="logo">SR</span><b>ScalpRadar</b></div>
+    <div class="seg mode-seg" id="mode-seg">
+      <button data-mode="crypto" class="on">Крипта</button><button data-mode="mt5">MetaTrader <span id="mt5-dot" class="dot"></span></button>
+    </div>
     <div class="status">
       <span id="conn" class="dot"></span><span id="conn-text">Подключение…</span>
       <span id="mode-badge" class="badge">—</span>
@@ -101,6 +104,28 @@
         <div id="news" class="list compact"></div>
       </div>
     </section>
+    <!-- MetaTrader 5 -->
+    <section class="col mt5-view" data-view="mt5">
+      <div class="mt5-grid">
+        <div class="panel">
+          <div class="panel-head"><h2>Счёт MetaTrader 5</h2><span id="mt5-status" class="badge">нет связи</span></div>
+          <div id="mt5-account" class="detail"><div class="empty">Советник ещё не подключился.<br>Запустите ScalpRadarReversal на графике в MT5 и разрешите WebRequest для http://127.0.0.1:8787.</div></div>
+          <div class="sig-actions" style="padding:0 12px 12px"><button id="mt5-pause" class="btn ghost sm">Пауза советника</button><span class="ttl" id="mt5-charts"></span></div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h2>Сигналы по графикам</h2><span class="muted small">движение за час в сигмах</span></div>
+          <div id="mt5-signals" class="list compact"><div class="empty">Нет данных</div></div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h2>Позиции MT5 <span id="mt5-pos-count" class="count">0</span></h2></div>
+          <div id="mt5-positions" class="list"><div class="empty">Нет открытых позиций</div></div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h2>Закрытые сделки MT5</h2><span id="mt5-stats" class="muted small"></span></div>
+          <div id="mt5-deals" class="list compact"><div class="empty">Пока пусто</div></div>
+        </div>
+      </div>
+    </section>
   </main>
 
   <!-- Нижняя навигация (телефон) -->
@@ -109,6 +134,7 @@
     <button data-tab="chart">📈<span>График</span></button>
     <button data-tab="positions">💼<span>Позиции</span></button>
     <button data-tab="market">🌐<span>Рынок</span></button>
+    <button data-tab="mt5">📊<span>MT5</span></button>
   </nav>
 
   <!-- Диалог открытия сделки по сигналу -->

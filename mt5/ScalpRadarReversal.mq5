@@ -15,7 +15,7 @@
 //| тиков") на нужном инструменте до запуска на реальном счёте.      |
 //+------------------------------------------------------------------+
 #property copyright "ScalpRadar"
-#property version   "1.00"
+#property version   "1.10"
 
 #include <Trade/Trade.mqh>
 
@@ -37,8 +37,17 @@ input double          InpFixedLots   = 0.0;       // Фиксированный 
 input int             InpMaxSpread   = 0;         // Макс. спред в пунктах (0 = не проверять)
 input ulong           InpMagic       = 26121001;  // Magic number
 
+input group "Связь с сайтом ScalpRadar"
+input bool            InpReport      = true;                    // Отправлять данные на сайт
+input string          InpServerUrl   = "http://127.0.0.1:8787"; // Адрес сервера (добавьте его в Сервис → Настройки → Советники → WebRequest)
+input string          InpToken       = "";                      // Токен (не нужен, если сервер на этом же ПК)
+input int             InpReportSec   = 5;                       // Период отправки, секунд
+
 CTrade   trade;
 datetime g_lastBar = 0;
+double   g_lastZ   = 0;
+bool     g_paused  = false;   // пауза с сайта: новые сделки не открываются
+bool     g_warned  = false;
 
 //--- ATR по Уайлдеру (как в сервере и в TradingView ta.atr)
 bool WilderAtr(const MqlRates &r[], const int n, const int period, double &atrOut)
@@ -95,7 +104,98 @@ int OnInit()
   {
    trade.SetExpertMagicNumber(InpMagic);
    trade.SetDeviationInPoints(50);
+   if(InpReport && !MQLInfoInteger(MQL_TESTER)) EventSetTimer(MathMax(1, InpReportSec));
    return INIT_SUCCEEDED;
+  }
+
+//--- ---------- Связь с сайтом ----------
+string J(const string s) { string r = s; StringReplace(r, "\\", "\\\\"); StringReplace(r, "\"", "\\\""); return "\"" + r + "\""; }
+string D(const double v, const int d = 5) { return DoubleToString(v, d); }
+
+string PositionsJson()
+  {
+   string out = "[";
+   for(int i = 0; i < PositionsTotal(); i++)
+     {
+      ulong t = PositionGetTicket(i);
+      if(t == 0) continue;
+      string sym = PositionGetString(POSITION_SYMBOL);
+      int dg = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
+      if(StringLen(out) > 1) out += ",";
+      out += StringFormat("{\"ticket\":%I64u,\"symbol\":%s,\"side\":%s,\"volume\":%s,\"priceOpen\":%s,\"priceCurrent\":%s,\"sl\":%s,\"tp\":%s,\"profit\":%s,\"time\":%I64d,\"magic\":%I64d}",
+                          t, J(sym), J(PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY ? "LONG" : "SHORT"),
+                          D(PositionGetDouble(POSITION_VOLUME), 2), D(PositionGetDouble(POSITION_PRICE_OPEN), dg),
+                          D(PositionGetDouble(POSITION_PRICE_CURRENT), dg), D(PositionGetDouble(POSITION_SL), dg),
+                          D(PositionGetDouble(POSITION_TP), dg), D(PositionGetDouble(POSITION_PROFIT), 2),
+                          (long)PositionGetInteger(POSITION_TIME) * 1000, PositionGetInteger(POSITION_MAGIC));
+     }
+   return out + "]";
+  }
+
+string DealsJson()
+  {
+   string out = "[";
+   if(!HistorySelect(TimeCurrent() - 7 * 86400, TimeCurrent() + 3600)) return "[]";
+   int n = HistoryDealsTotal(), cnt = 0;
+   for(int i = n - 1; i >= 0 && cnt < 30; i--)
+     {
+      ulong t = HistoryDealGetTicket(i);
+      if(t == 0 || HistoryDealGetInteger(t, DEAL_ENTRY) != DEAL_ENTRY_OUT) continue;
+      string sym = HistoryDealGetString(t, DEAL_SYMBOL);
+      double pnl = HistoryDealGetDouble(t, DEAL_PROFIT) + HistoryDealGetDouble(t, DEAL_COMMISSION) + HistoryDealGetDouble(t, DEAL_SWAP);
+      if(cnt > 0) out += ",";
+      out += StringFormat("{\"ticket\":%I64u,\"symbol\":%s,\"side\":%s,\"volume\":%s,\"price\":%s,\"profit\":%s,\"time\":%I64d,\"magic\":%I64d}",
+                          t, J(sym), J(HistoryDealGetInteger(t, DEAL_TYPE) == DEAL_TYPE_SELL ? "LONG" : "SHORT"),
+                          D(HistoryDealGetDouble(t, DEAL_VOLUME), 2), D(HistoryDealGetDouble(t, DEAL_PRICE), (int)SymbolInfoInteger(sym, SYMBOL_DIGITS)),
+                          D(pnl, 2), (long)HistoryDealGetInteger(t, DEAL_TIME) * 1000, HistoryDealGetInteger(t, DEAL_MAGIC));
+      cnt++;
+     }
+   return out + "]";
+  }
+
+void OnTimer()
+  {
+   string body = StringFormat("{\"chart\":%s,\"account\":{\"login\":%I64d,\"server\":%s,\"currency\":%s,\"balance\":%s,\"equity\":%s,\"margin\":%s,\"freeMargin\":%s,\"leverage\":%I64d,\"demo\":%s},"
+                              "\"signal\":{\"symbol\":%s,\"z\":%s,\"k\":%s,\"side\":%s,\"triggered\":%s,\"longOnly\":%s},\"positions\":%s,\"deals\":%s}",
+                              J(_Symbol), AccountInfoInteger(ACCOUNT_LOGIN), J(AccountInfoString(ACCOUNT_SERVER)), J(AccountInfoString(ACCOUNT_CURRENCY)),
+                              D(AccountInfoDouble(ACCOUNT_BALANCE), 2), D(AccountInfoDouble(ACCOUNT_EQUITY), 2), D(AccountInfoDouble(ACCOUNT_MARGIN), 2),
+                              D(AccountInfoDouble(ACCOUNT_MARGIN_FREE), 2), AccountInfoInteger(ACCOUNT_LEVERAGE),
+                              AccountInfoInteger(ACCOUNT_TRADE_MODE) == ACCOUNT_TRADE_MODE_REAL ? "false" : "true",
+                              J(_Symbol), D(g_lastZ, 2), D(InpK, 1), J(g_lastZ < 0 ? "LONG" : "SHORT"),
+                              (g_lastZ <= -InpK || (g_lastZ >= InpK && !InpLongOnly)) ? "true" : "false",
+                              InpLongOnly ? "true" : "false", PositionsJson(), DealsJson());
+   char data[], result[];
+   string resHeaders;
+   int len = StringToCharArray(body, data, 0, WHOLE_ARRAY, CP_UTF8) - 1;
+   ArrayResize(data, len);
+   string headers = "Content-Type: application/json\r\n";
+   if(InpToken != "") headers += "Authorization: Bearer " + InpToken + "\r\n";
+   ResetLastError();
+   int code = WebRequest("POST", InpServerUrl + "/api/mt5/report", headers, 3000, data, result, resHeaders);
+   if(code == -1)
+     {
+      if(!g_warned) Print("ScalpRadar: нет связи с сайтом (ошибка ", GetLastError(), "). Добавьте ", InpServerUrl,
+                          " в Сервис → Настройки → Советники → «Разрешить WebRequest» и запустите сервер.");
+      g_warned = true;
+      return;
+     }
+   g_warned = false;
+   string resp = CharArrayToString(result, 0, WHOLE_ARRAY, CP_UTF8);
+   g_paused = StringFind(resp, "\"paused\":true") >= 0;
+   // команды вида {"id":1,"action":"close","ticket":123}
+   int pos = 0;
+   while((pos = StringFind(resp, "\"ticket\":", pos)) >= 0)
+     {
+      pos += 9;
+      int end = pos;
+      while(end < StringLen(resp) && StringGetCharacter(resp, end) >= '0' && StringGetCharacter(resp, end) <= '9') end++;
+      ulong ticket = (ulong)StringToInteger(StringSubstr(resp, pos, end - pos));
+      if(ticket > 0 && PositionSelectByTicket(ticket))
+        {
+         if(trade.PositionClose(ticket)) Print("ScalpRadar: позиция ", ticket, " закрыта с сайта");
+         else Print("ScalpRadar: не удалось закрыть ", ticket, ": ", trade.ResultRetcodeDescription());
+        }
+     }
   }
 
 void OnTick()
@@ -129,7 +229,9 @@ void OnTick()
    if(!WilderAtr(r, n, InpAtrPeriod, atr) || atr <= 0) return;
    double sigma = atr * MathSqrt((double)InpLookback);
    double z = (r[1].close - r[1 + InpLookback].close) / sigma;
-   Comment(StringFormat("ScalpRadar: движение за %d свечей = %.2f сигмы (порог %.1f)", InpLookback, z, InpK));
+   g_lastZ = z;
+   Comment(StringFormat("ScalpRadar: движение за %d свечей = %.2f сигмы (порог %.1f)%s", InpLookback, z, InpK, g_paused ? " — ПАУЗА с сайта" : ""));
+   if(g_paused) return;
 
    bool buy  = z <= -InpK;
    bool sell = z >= InpK && !InpLongOnly;
@@ -163,5 +265,5 @@ void OnTick()
      }
   }
 
-void OnDeinit(const int reason) { Comment(""); }
+void OnDeinit(const int reason) { EventKillTimer(); Comment(""); }
 //+------------------------------------------------------------------+
