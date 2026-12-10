@@ -1,0 +1,19 @@
+{
+  "name": "scalp-radar-mobile",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Android-приложение ScalpRadar (Capacitor-обёртка над web/)",
+  "scripts": {
+    "copy-web": "node -e \"require('fs').cpSync('../web','www',{recursive:true})\"",
+    "prepare-android": "npm run copy-web && (npx cap add android || true) && npx cap sync android && node patch-android.cjs",
+    "build:apk": "npm run prepare-android && cd android && ./gradlew assembleDebug"
+  },
+  "dependencies": {
+    "@capacitor/android": "^7.6.0",
+    "@capacitor/core": "^7.6.0",
+    "@capacitor/local-notifications": "^7.0.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^7.6.0"
+  }
+}

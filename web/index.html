@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0f17">
+  <title>ScalpRadar — сигналы и сделки</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <script src="vendor/lightweight-charts.standalone.production.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="logo">SR</span><b>ScalpRadar</b></div>
+    <div class="status">
+      <span id="conn" class="dot"></span><span id="conn-text">Подключение…</span>
+      <span id="mode-badge" class="badge">—</span>
+      <span id="fg-badge" class="badge muted" title="Индекс страха и жадности">F&amp;G —</span>
+    </div>
+    <div class="account">
+      <div><small>Капитал</small><b id="acc-equity">—</b></div>
+      <div><small>Свободно</small><b id="acc-available">—</b></div>
+      <div><small>PnL открытых</small><b id="acc-upnl">—</b></div>
+    </div>
+    <div class="top-actions">
+      <button id="notify-btn" class="icon-btn" title="Уведомления о сигналах">🔔</button>
+      <button id="settings-btn" class="icon-btn" title="Настройки подключения">⚙️</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <!-- Сигналы -->
+    <section class="col" data-view="signals">
+      <div class="panel grow">
+        <div class="panel-head">
+          <h2>Возможные сделки <span id="sig-count" class="count">0</span></h2>
+          <span id="scan-info" class="muted small">—</span>
+        </div>
+        <div id="signals" class="list"><div class="empty">Ждём первый проход анализа…</div></div>
+      </div>
+    </section>
+
+    <!-- График + детали + ручная сделка -->
+    <section class="col center" data-view="chart">
+      <div class="panel chart-panel">
+        <div class="panel-head">
+          <h2 id="chart-title">BTCUSDT</h2>
+          <div class="seg" id="tf-seg">
+            <button data-tf="1">1м</button><button data-tf="5" class="on">5м</button><button data-tf="15">15м</button><button data-tf="60">1ч</button>
+          </div>
+        </div>
+        <div id="chart"></div>
+        <a class="muted small tv" href="https://www.tradingview.com/" target="_blank" rel="noopener">Графики: TradingView Lightweight Charts</a>
+      </div>
+      <div class="panel" id="detail-panel">
+        <div class="panel-head"><h2>Почему эта сделка</h2></div>
+        <div id="detail" class="detail"><div class="empty">Выберите сигнал из списка</div></div>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><h2>Ручная сделка</h2><span class="muted small">для тестов</span></div>
+        <form id="manual-form" class="form-grid">
+          <label>Монета<input name="symbol" list="symbols-list" value="BTCUSDT" required autocapitalize="characters"></label>
+          <label>Риск, % депозита<input name="riskPercent" type="number" step="0.1" min="0.1" value="1"></label>
+          <label>Плечо<input name="leverage" type="number" min="1" max="100" value="10"></label>
+          <label>Стоп, %<input name="slPercent" type="number" step="0.05" min="0.05" value="1"></label>
+          <label>Тейк, %<input name="tpPercent" type="number" step="0.05" min="0.05" value="2"></label>
+          <label>или сумма, USDT<input name="usd" type="number" step="1" min="0" placeholder="авто по риску"></label>
+          <div class="form-actions">
+            <button type="submit" data-side="LONG" class="btn long">LONG ▲</button>
+            <button type="submit" data-side="SHORT" class="btn short">SHORT ▼</button>
+          </div>
+        </form>
+        <datalist id="symbols-list"></datalist>
+      </div>
+    </section>
+
+    <!-- Позиции + рынок + новости -->
+    <section class="col" data-view="positions">
+      <div class="panel">
+        <div class="panel-head"><h2>Открытые позиции <span id="pos-count" class="count">0</span></h2></div>
+        <div id="positions" class="list"><div class="empty">Нет открытых позиций</div></div>
+      </div>
+      <div class="panel">
+        <div class="panel-head">
+          <h2>История</h2>
+          <span id="stats" class="muted small"></span>
+        </div>
+        <div id="history" class="list compact"><div class="empty">Пока пусто</div></div>
+        <button id="reset-paper" class="btn ghost small-btn">Сбросить виртуальный счёт</button>
+      </div>
+    </section>
+
+    <section class="col" data-view="market">
+      <div class="panel grow">
+        <div class="panel-head"><h2>Сканер рынка</h2><span class="muted small">все монеты, сила сигнала</span></div>
+        <div id="overview" class="list compact"></div>
+      </div>
+      <div class="panel grow">
+        <div class="panel-head"><h2>Новости</h2></div>
+        <div id="news" class="list compact"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Нижняя навигация (телефон) -->
+  <nav class="tabbar">
+    <button data-tab="signals" class="on">📡<span>Сигналы</span></button>
+    <button data-tab="chart">📈<span>График</span></button>
+    <button data-tab="positions">💼<span>Позиции</span></button>
+    <button data-tab="market">🌐<span>Рынок</span></button>
+  </nav>
+
+  <!-- Диалог открытия сделки по сигналу -->
+  <dialog id="open-dialog">
+    <form method="dialog" id="open-form">
+      <h3 id="open-title">Открыть сделку</h3>
+      <div id="open-summary" class="summary"></div>
+      <label>Риск, % депозита<input name="riskPercent" type="number" step="0.1" min="0.1" value="1"></label>
+      <label>Плечо<input name="leverage" type="number" min="1" max="100" value="10"></label>
+      <p id="open-calc" class="muted small"></p>
+      <div class="form-actions">
+        <button value="cancel" class="btn ghost">Отмена</button>
+        <button value="ok" id="open-confirm" class="btn long">Открыть</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Настройки подключения -->
+  <dialog id="settings-dialog">
+    <form method="dialog" id="settings-form">
+      <h3>Подключение к серверу на ПК</h3>
+      <p class="muted small">Адрес и токен показываются в окне сервера при запуске. Телефон и ПК должны быть в одной сети (или через VPN, например Tailscale).</p>
+      <label>Адрес сервера<input name="server" placeholder="http://192.168.1.10:8787" inputmode="url"></label>
+      <label>Токен доступа<input name="token" placeholder="из консоли сервера"></label>
+      <div class="form-actions">
+        <button value="cancel" class="btn ghost">Отмена</button>
+        <button value="ok" class="btn">Сохранить</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toasts"></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
