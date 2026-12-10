@@ -224,9 +224,13 @@ function renderMt5() {
     const w = Math.min(Math.abs(sg.z) / (sg.k * 1.5), 1) * 50, hit = sg.triggered;
     const style = sg.z < 0 ? `right:50%;width:${w}%;background:var(--short)` : `left:50%;width:${w}%;background:var(--long)`;
     const mark = (sg.k / (sg.k * 1.5)) * 50;
-    return `<div class="row"><b style="min-width:80px">${esc(sg.symbol)}</b>
+    const label = sg.strategy || 'Разворот';
+    const value = sg.strategy
+      ? (sg.rangeHigh > 0 ? `${hit ? 'пробой · ' + sg.side : esc(sg.note || '')}` : esc(sg.note || ''))
+      : `${sg.z >= 0 ? '+' : ''}${(+sg.z).toFixed(2)}σ${hit ? ' · ' + sg.side : ''}`;
+    return `<div class="row"><b style="min-width:80px" title="${esc(label)}">${esc(sg.symbol)}<br><small class="muted">${esc(label)}</small></b>
       <div class="zbar"><i style="${style}"></i><b style="left:${50 - mark}%"></b>${sg.longOnly ? '' : `<b style="left:${50 + mark}%"></b>`}</div>
-      <span class="mono ${hit ? (sg.side === 'LONG' ? 'green' : 'red') : 'muted'}">${sg.z >= 0 ? '+' : ''}${(+sg.z).toFixed(2)}σ${hit ? ' · ' + sg.side : ''}</span></div>`;
+      <span class="mono ${hit ? (sg.side === 'LONG' ? 'green' : 'red') : 'muted'}">${value}</span></div>`;
   }).join('') || '<div class="empty">Нет данных. Каждый график с советником появится здесь.</div>';
 
   const ps = m.positions || [];

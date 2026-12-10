@@ -1,0 +1,6 @@
+InpMode=0
+InpTpRange=1.0
+InpAllowLong=true
+InpAllowShort=true
+InpRiskPercent=1.0
+InpMagic=26121002
