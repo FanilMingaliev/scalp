@@ -4,3 +4,4 @@ InpAllowLong=true
 InpAllowShort=true
 InpRiskPercent=1.0
 InpMagic=26121002
+InpMinLotRisk=3.0
