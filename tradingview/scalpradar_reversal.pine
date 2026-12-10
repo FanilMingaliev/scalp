@@ -1,0 +1,45 @@
+//@version=5
+// ScalpRadar: покупка после резкого падения. Та же логика, что стратегия reversal в сервере и советнике MT5.
+// Добавьте на график 5m (Pine Editor → вставить → Add to chart).
+// Алерт: Add alert → Condition: ScalpRadar Reversal → «alert() function calls only».
+// Вкладка Strategy Tester покажет результат на истории. Комиссия 0.055% на сторону — как тейкер Bybit.
+strategy("ScalpRadar Reversal", overlay = true, initial_capital = 10000, default_qty_type = strategy.percent_of_equity, default_qty_value = 100, commission_type = strategy.commission.percent, commission_value = 0.055, process_orders_on_close = false)
+
+lookback  = input.int(12, "Окно движения, свечей")
+k         = input.float(4.0, "Порог, сигм", step = 0.5)
+atrLen    = input.int(48, "Период ATR")
+stopMult  = input.float(3.0, "Стоп, ожидаемых ходов")
+tpMult    = input.float(1.0, "Тейк, в стопах")
+holdBars  = input.int(12, "Выход по времени, свечей")
+longOnly  = input.bool(true, "Только покупки")
+riskPct   = input.float(1.0, "Риск на сделку, %")
+
+a      = ta.atr(atrLen)
+sigma  = a * math.sqrt(lookback)
+z      = (close - close[lookback]) / sigma
+stopD  = stopMult * a * math.sqrt(holdBars)
+
+buySig  = z <= -k and barstate.isconfirmed
+sellSig = z >= k and not longOnly and barstate.isconfirmed
+
+// Размер позиции по риску: потеря при стопе = riskPct% капитала
+qty = strategy.equity * riskPct / 100 / stopD
+
+if strategy.position_size == 0
+    if buySig
+        strategy.entry("L", strategy.long, qty = qty)
+        strategy.exit("L-x", "L", stop = close - stopD, limit = close + stopD * tpMult)
+    if sellSig
+        strategy.entry("S", strategy.short, qty = qty)
+        strategy.exit("S-x", "S", stop = close + stopD, limit = close - stopD * tpMult)
+
+// Выход по времени
+if strategy.position_size != 0 and bar_index - strategy.opentrades.entry_bar_index(0) >= holdBars
+    strategy.close_all(comment = "время")
+
+plotshape(buySig, "BUY", shape.triangleup, location.belowbar, color.new(color.green, 0), size = size.small)
+plotshape(sellSig, "SELL", shape.triangledown, location.abovebar, color.new(color.red, 0), size = size.small)
+if buySig
+    alert("ScalpRadar BUY " + syminfo.ticker + " по " + str.tostring(close) + ", z = " + str.tostring(z, "#.0"), alert.freq_once_per_bar_close)
+if sellSig
+    alert("ScalpRadar SELL " + syminfo.ticker + " по " + str.tostring(close) + ", z = " + str.tostring(z, "#.0"), alert.freq_once_per_bar_close)
