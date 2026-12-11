@@ -31,6 +31,8 @@ F&G индекс ──▶│  REST + WebSocket, данные в server/data │
 
 На Linux/macOS: `./start.sh`. Без интернета можно проверить всё на синтетическом рынке: `start.bat --mock`.
 
+Запустить всё сразу (сервер и MetaTrader 5 с профилем ScalpRadar): дважды щёлкните `start-all.bat`. Уже запущенное он не дублирует.
+
 ## Android
 
 **Вариант 1. Приложение APK.** Его собирает GitHub Actions при каждом изменении `web/` или `mobile/`:
