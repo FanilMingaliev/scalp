@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const ROOT = path.resolve(__dirname, '..');
-export const DATA_DIR = path.join(ROOT, 'data');
+export const DATA_DIR = process.env.SR_DATA_DIR || path.join(ROOT, 'data'); // SR_DATA_DIR — для тестов
 export const WEB_DIR = path.resolve(ROOT, '..', 'web');
 
 // Простой парсер .env без зависимостей
@@ -72,6 +72,24 @@ export const config = {
   autoTrade: bool('AUTO_TRADE', 'false'),
   autoTradeMinConfidence: num('AUTO_TRADE_MIN_CONFIDENCE', 65),
   maxOpenPositions: num('MAX_OPEN_POSITIONS', 3),
+
+  // Вкладка «Скальпинг»: отдельная стратегия на 1м свечах, всегда на своём виртуальном счёте
+  scalp: {
+    enabled: bool('SCALP_ENABLED', 'true'),
+    autoTrade: bool('SCALP_AUTO_TRADE', 'true'),   // начальное значение, дальше переключается на сайте
+    k: num('SCALP_K', 6),                          // порог падения за 30 минут, в сигмах
+    minMovePct: num('SCALP_MIN_DROP_PCT', 3),      // и не меньше этого процента
+    lookback: num('SCALP_LOOKBACK_MIN', 30),
+    holdMinutes: num('SCALP_HOLD_MIN', 30),
+    stopMult: num('SCALP_STOP_MULT', 2),
+    tpMult: num('SCALP_TP_MULT', 1.5),
+    shorts: bool('SCALP_SHORTS', 'false'),
+    riskPercent: num('SCALP_RISK_PERCENT', 1),
+    leverage: num('SCALP_LEVERAGE', 10),
+    maxPositions: num('SCALP_MAX_POSITIONS', 5),
+    intervalSec: num('SCALP_INTERVAL_SEC', 15),
+    startBalance: num('SCALP_START_BALANCE', 10000),
+  },
 
   telegram: { token: env('TELEGRAM_BOT_TOKEN', ''), chatId: env('TELEGRAM_CHAT_ID', '') },
 };

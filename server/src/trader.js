@@ -34,12 +34,12 @@ export function sizePosition({ balance, price, sl, riskPercent, usd, leverage, q
 }
 
 export class PaperTrader extends EventEmitter {
-  constructor({ market, config }) {
+  constructor({ market, config, storeName = 'paper' }) {
     super();
     this.mode = 'paper';
     this.market = market;
     this.config = config;
-    this.store = new JsonStore('paper', { balance: config.paperStartBalance, positions: [], history: [] });
+    this.store = new JsonStore(storeName, { balance: config.paperStartBalance, positions: [], history: [] });
     this.prices = new Map();
     this.timer = setInterval(() => this.tick().catch(() => {}), 3000);
     this.timer.unref?.();

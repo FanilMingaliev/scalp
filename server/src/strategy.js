@@ -223,7 +223,7 @@ export function analyze({ s5, s15, c1, ctx, minConfidence }) {
 // Стоп = 3 × ожидаемого часового хода, тейк = 1 × стоп. Выход по времени — через 60 минут.
 // ---------------------------------------------------------------------------
 // longOnly: на истории покупки после обвалов в плюсе оба года, а шорты после пампов — в минусе
-export const REVERSAL = { lookback: 12, k: 4, holdBars: 12, stopMult: 3, tpMult: 1, atrPeriod: 48, longOnly: true };
+export const REVERSAL = { lookback: 12, k: 4, holdBars: 12, stopMult: 3, tpMult: 1, atrPeriod: 48, longOnly: true, barMinutes: 5 };
 
 export function reversalSeries(candles, p = REVERSAL) {
   return { candles, atr: atr(candles, p.atrPeriod) };
@@ -241,7 +241,7 @@ export function reversalSignal(rs, i, price = null, p = REVERSAL) {
   const stopDist = p.stopMult * rs.atr[i] * Math.sqrt(p.holdBars);
   const dir = side === 'LONG' ? 1 : -1;
   return {
-    z, side, triggered: Math.abs(z) >= p.k && !(p.longOnly && side === 'SHORT'),
+    z, side, triggered: Math.abs(z) >= p.k && !(p.longOnly && side === 'SHORT') && Math.abs(move / c[i - p.lookback].close) * 100 >= (p.minMovePct || 0),
     // уверенность: 4σ → 60%, 6σ и больше → 100%
     confidence: Math.round(Math.max(0, Math.min(100, 60 + (Math.abs(z) - p.k) * 20))),
     movePct: (move / c[i - p.lookback].close) * 100,
@@ -252,6 +252,6 @@ export function reversalSignal(rs, i, price = null, p = REVERSAL) {
       takeProfit1: entry + dir * stopDist * p.tpMult * 0.5,
       riskPercent: (stopDist / entry) * 100,
     },
-    holdMinutes: p.holdBars * 5,
+    holdMinutes: p.holdBars * (p.barMinutes || 5),
   };
 }

@@ -11,6 +11,7 @@ import { NewsEngine } from './news.js';
 import { Scanner } from './scanner.js';
 import { PaperTrader, BybitTrader } from './trader.js';
 import { Mt5Bridge } from './mt5.js';
+import { ScalpEngine } from './scalp.js';
 import { logCryptoTrade, logMt5Deal, journalFile } from './journal.js';
 
 const log = {
@@ -24,6 +25,7 @@ const market = config.mock ? new MockMarket() : new BybitClient();
 const news = new NewsEngine({ mock: config.mock, log });
 const scanner = new Scanner({ market, news, config, log });
 const mt5 = new Mt5Bridge();
+const scalp = config.scalp.enabled ? new ScalpEngine({ market, config, log, getUniverse: () => scanner.universe }) : null;
 
 let trader;
 if (config.tradingMode === 'bybit' && !config.mock) {
@@ -121,6 +123,13 @@ route('GET', '/api/mt5', async () => mt5.state());
 route('POST', '/api/mt5/pause', async (_p, _u, body) => mt5.setPaused(body.paused));
 route('POST', '/api/mt5/close', async (_p, _u, body) => mt5.close(body.ticket));
 route('POST', '/api/paper/reset', async () => { await trader.reset(); return { ok: true }; });
+// Скальпинг: отдельная стратегия и отдельный виртуальный счёт
+const needScalp = () => { if (!scalp) throw new Error('Скальпинг выключен (SCALP_ENABLED=false)'); return scalp; };
+route('GET', '/api/scalp', async () => needScalp().state());
+route('POST', '/api/scalp/open', async (_p, _u, body) => { const r = await needScalp().open(body.signalId); pushScalp(); return r; });
+route('POST', '/api/scalp/close', async (_p, _u, body) => { const r = await needScalp().close(body.id); pushScalp(); return r; });
+route('POST', '/api/scalp/auto', async (_p, _u, body) => needScalp().setAuto(body.enabled));
+route('POST', '/api/scalp/reset', async () => { await needScalp().reset(); return { ok: true }; });
 route('GET', '/api/candles', async (_p, url) => {
   const symbol = (url.searchParams.get('symbol') || 'BTCUSDT').toUpperCase();
   const interval = url.searchParams.get('interval') || '5';
@@ -132,7 +141,7 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'OPTIONS') return send(res, 204, {});
   if (!url.pathname.startsWith('/api/')) return serveStatic(res, url.pathname);
   if (!authorized(req, url)) return send(res, 401, { error: 'Неверный токен доступа' });
-  const jm = req.method === 'GET' && url.pathname.match(/^\/api\/journal\/(crypto|mt5)\.csv$/);
+  const jm = req.method === 'GET' && url.pathname.match(/^\/api\/journal\/(crypto|scalp|mt5)\.csv$/);
   if (jm) {
     const file = journalFile(jm[1]);
     if (!fs.existsSync(file)) return send(res, 404, { error: 'Журнал пока пуст: закрытых сделок ещё не было' });
@@ -186,6 +195,21 @@ let mt5Timer = null;
 mt5.on('update', st => { clearTimeout(mt5Timer); mt5Timer = setTimeout(() => broadcast('mt5', st), 300); });
 mt5.on('deal', d => { logMt5Deal(d); broadcast('mt5:deal', d); });
 mt5.on('signal', s => { log.info(`[mt5] сигнал ${s.side} ${s.symbol} z=${s.z}`); broadcast('mt5:signal', s); });
+let scalpTimer = null, scalpBusy = false;
+function pushScalp() {
+  if (!scalp || !wss.clients.size) return;
+  clearTimeout(scalpTimer);
+  scalpTimer = setTimeout(async () => {
+    if (scalpBusy) return;
+    scalpBusy = true;
+    try { broadcast('scalp', await scalp.state()); } catch (e) { log.warn('[scalp ws]', e.message); } finally { scalpBusy = false; }
+  }, 500);
+}
+if (scalp) {
+  scalp.on('update', pushScalp);
+  scalp.on('signal', s => broadcast('scalp:signal', s));
+  scalp.on('closed', rec => { logCryptoTrade(rec, { mode: 'paper', k: config.scalp.k, kind: 'scalp' }); broadcast('scalp:closed', rec); pushScalp(); });
+}
 let posBusy = false;
 trader.on('update', async () => {
   if (posBusy || !wss.clients.size) return;
@@ -233,8 +257,12 @@ server.listen(config.port, '0.0.0.0', () => {
   console.log(` Автоторговля:      ${config.autoTrade ? 'ВКЛ' : 'выкл'}`);
   console.log('============================================\n');
   scanner.start();
+  if (scalp) {
+    console.log(` Скальпинг:         K=${config.scalp.k}σ за ${config.scalp.lookback} мин, выход через ${config.scalp.holdMinutes} мин, автовход ${scalp.autoTrade ? 'ВКЛ' : 'выкл'} (виртуальный счёт)`);
+    scalp.start();
+  }
 });
 
-const shutdown = () => { scanner.stop(); scanner.store.flush(); mt5.store.flush(); trader.store?.flush?.(); process.exit(0); };
+const shutdown = () => { scanner.stop(); scanner.store.flush(); mt5.store.flush(); trader.store?.flush?.(); if (scalp) { scalp.stop(); scalp.store.flush(); scalp.trader.store.flush(); } process.exit(0); };
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);

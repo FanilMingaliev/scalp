@@ -162,3 +162,15 @@ body[data-mode="mt5"] .layout > .col[data-view="mt5"] { display: flex; grid-colu
 body[data-mode="mt5"] .account, body[data-mode="mt5"] #mode-badge { visibility: hidden; }
 @media (max-width: 900px) { body[data-mode="mt5"] .account, body[data-mode="mt5"] #mode-badge { visibility: visible; } body[data-tab="mt5"] .account, body[data-tab="mt5"] #mode-badge { display: none; } }
 .journal-link { margin-left: 8px; color: var(--muted); }
+
+/* ---------- Раздел «Скальпинг» ---------- */
+.col[data-view="scalp"] { display: none; }
+body[data-mode="scalp"] .layout > .col:not([data-view="scalp"]) { display: none; }
+body[data-mode="scalp"] .layout > .col[data-view="scalp"] { display: flex; grid-column: 1 / -1; }
+body[data-mode="scalp"] .account, body[data-mode="scalp"] #mode-badge { visibility: hidden; }
+@media (max-width: 900px) {
+  body[data-tab="scalp"] .col[data-view="scalp"] { display: flex !important; }
+  body[data-mode="scalp"] .account, body[data-mode="scalp"] #mode-badge { visibility: visible; }
+  body[data-tab="scalp"] .account, body[data-tab="scalp"] #mode-badge { display: none; }
+}
+.scalp-view .mt5-grid { align-items: start; }
