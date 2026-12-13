@@ -1,5 +1,6 @@
 // Бэктест технической части стратегии на истории.
 // Примеры:
+//   npm run backtest -- BTCUSDT,ETHUSDT --strategy=scalp --from=2024-01 --to=2025-12  (скальпинг на 1м свечах)
 //   npm run backtest -- BTCUSDT,ETHUSDT --from=2025-01 --to=2025-12            (архив Binance, по умолчанию)
 //   npm run backtest -- BTCUSDT --source=bybit --days=30                        (Bybit API)
 //   npm run backtest -- BTCUSDT --mock                                          (синтетика)
@@ -8,6 +9,10 @@ import { BybitClient } from './bybit.js';
 import { MockMarket } from './mock.js';
 import { buildSeries, technicalFactors, combine, confidenceOf, levels, reversalSeries, reversalSignal, REVERSAL } from './strategy.js';
 import { binanceMonths, monthRange, bybitHistory, aggregate } from './history.js';
+import { SCALP } from './scalp.js';
+
+// Скальпинг (вкладка «Скальпинг»): то же правило отскока, но на 1м свечах, окно 30 минут
+export const runScalp = (c1, opt = {}) => runReversal(c1, { base: SCALP, ...opt });
 
 const FEE = 0.00055 * 2; // тейкер Bybit, вход + выход
 
@@ -49,11 +54,11 @@ export function runBacktest(c5, c15, { minConfidence = 40, maxBars = 12, s5, s15
 }
 
 // Стратегия разворота: вход на открытии следующей свечи, выход по SL/TP или через holdBars
-export function runReversal(c5, { k = REVERSAL.k, slippage = 0, longOnly = REVERSAL.longOnly } = {}) {
-  const p = { ...REVERSAL, k, longOnly };
+export function runReversal(c5, { base = REVERSAL, k = base.k, slippage = 0, longOnly = base.longOnly } = {}) {
+  const p = { ...base, k, longOnly };
   const rs = reversalSeries(c5, p);
   const trades = [];
-  for (let i = 300; i < c5.length - 1; i++) {
+  for (let i = Math.max(300, p.atrPeriod * 3); i < c5.length - 1; i++) {
     const sig = reversalSignal(rs, i, null, p);
     if (!sig || !sig.triggered) continue;
     const entry = c5[i + 1].open;
@@ -92,32 +97,38 @@ async function main() {
   const symbols = (pos[0] || 'BTCUSDT,ETHUSDT,SOLUSDT,XRPUSDT,DOGEUSDT,BNBUSDT').split(',');
   const source = opt.mock ? 'mock' : opt.source || 'binance';
   const strategy = opt.strategy || 'reversal';
-  const thresholds = strategy === 'reversal'
+  const scalp = strategy === 'scalp';
+  const thresholds = scalp ? String(opt.k || '5,6').split(',').map(Number)
+    : strategy === 'reversal'
     ? String(opt.k || '3.5,4,4.5').split(',').map(Number)
     : String(opt.thresholds || '30,40,50,60').split(',').map(Number);
   const slippage = (+opt.slippage || 0) / 100;
-  const label = strategy === 'reversal' ? 'K' : 'порог';
+  const label = strategy === 'reversal' || scalp ? 'K' : 'порог';
   const lastYear = new Date().getFullYear() - 1;
   const from = opt.from || `${lastYear}-01`, to = opt.to || `${lastYear}-12`;
 
   console.log(`Бэктест: ${symbols.join(', ')}`);
   console.log(`Источник: ${source}${source === 'binance' ? `, ${from} … ${to}` : source === 'bybit' ? `, ${opt.days || 30} дн.` : ''}`);
-  console.log(strategy === 'reversal'
+  console.log(scalp
+    ? `Стратегия: скальпинг, падение > Kσ и > 3% за 30 мин на 1м свечах, стоп 2σ, тейк 1.5×, выход через 30 мин, комиссия 0.11%${slippage ? ` + проскальзывание ${(slippage * 100).toFixed(2)}%` : ''}\n`
+    : strategy === 'reversal'
     ? `Стратегия: разворот после движения > Kσ за час, стоп 3σ, тейк 1:1, выход через 60 мин, комиссия 0.11%${slippage ? ` + проскальзывание ${(slippage * 100).toFixed(2)}%` : ''}\n`
     : 'Стратегия: оценка факторов, 5м свечи, тренд 15м, цель 1:2, выход через 1 час, комиссия 0.11%\n');
 
   const all = Object.fromEntries(thresholds.map(t => [t, []]));
   for (const sym of symbols) {
     let c5;
-    if (source === 'mock') { const m = new MockMarket(); clearInterval(m.timer); c5 = await m.klines(sym, '5', 3000); }
-    else if (source === 'bybit') c5 = await bybitHistory(new BybitClient(), sym, '5', +(opt.days || 30));
-    else c5 = await binanceMonths(sym, '5m', monthRange(from, to));
+    const tf = scalp ? '1' : '5';
+    if (source === 'mock') { const m = new MockMarket(); clearInterval(m.timer); c5 = await m.klines(sym, tf, 3000); }
+    else if (source === 'bybit') c5 = await bybitHistory(new BybitClient(), sym, tf, +(opt.days || 30));
+    else c5 = await binanceMonths(sym, tf + 'm', monthRange(from, to));
     if (c5.length < 500) { console.log(`${sym}: мало данных (${c5.length})`); continue; }
-    const c15 = strategy === 'reversal' ? null : aggregate(c5, 15);
+    const c15 = strategy === 'reversal' || scalp ? null : aggregate(c5, 15);
     const s5 = c15 && buildSeries(c5), s15 = c15 && buildSeries(c15);
     console.log(`${sym}  (${c5.length} свечей)`);
     for (const t of thresholds) {
-      const r = strategy === 'reversal' ? runReversal(c5, { k: t, slippage, longOnly: opt.side !== 'both' }) : runBacktest(c5, c15, { minConfidence: t, s5, s15 });
+      const r = scalp ? runScalp(c5, { k: t, slippage, longOnly: opt.side !== 'both' })
+        : strategy === 'reversal' ? runReversal(c5, { k: t, slippage, longOnly: opt.side !== 'both' }) : runBacktest(c5, c15, { minConfidence: t, s5, s15 });
       all[t].push(...r.list);
       console.log(`  ${label} ${t}: ${fmt(r)}`);
     }

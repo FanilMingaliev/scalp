@@ -14,7 +14,7 @@
   <header class="topbar">
     <div class="brand"><span class="logo">SR</span><b>ScalpRadar</b></div>
     <div class="seg mode-seg" id="mode-seg">
-      <button data-mode="crypto" class="on">Крипта</button><button data-mode="mt5">MetaTrader <span id="mt5-dot" class="dot"></span></button>
+      <button data-mode="crypto" class="on">Крипта</button><button data-mode="scalp">Скальпинг <span id="scalp-dot" class="dot"></span></button><button data-mode="mt5">MetaTrader <span id="mt5-dot" class="dot"></span></button>
     </div>
     <div class="status">
       <span id="conn" class="dot"></span><span id="conn-text">Подключение…</span>
@@ -105,6 +105,39 @@
         <div id="news" class="list compact"></div>
       </div>
     </section>
+    <!-- Скальпинг: отдельная стратегия на 1м свечах со своим виртуальным счётом -->
+    <section class="col scalp-view" data-view="scalp">
+      <div class="mt5-grid">
+        <div class="panel">
+          <div class="panel-head"><h2>Скальпинг: отскок после обвала</h2><span id="scalp-status" class="badge">—</span></div>
+          <div class="detail">
+            <p id="scalp-rules" class="muted small" style="margin-top:0">—</p>
+            <div id="scalp-account" class="kv"></div>
+            <p id="scalp-stats" class="small" style="margin-bottom:0"></p>
+          </div>
+          <div class="sig-actions" style="padding:0 12px 12px">
+            <button id="scalp-auto" class="btn sm ghost">Автовход</button>
+            <button id="scalp-reset" class="btn sm ghost">Сбросить счёт</button>
+            <a class="small journal-link" data-journal="scalp" href="#">журнал CSV</a>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h2>Радар 1м</h2><span class="muted small">падение за 30 мин в сигмах, жёлтая черта — вход</span></div>
+          <div id="scalp-radar" class="list compact"><div class="empty">Ждём первый проход…</div></div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h2>Позиции скальпинга <span id="scalp-pos-count" class="count">0</span></h2></div>
+          <div id="scalp-positions" class="list"><div class="empty">Нет открытых позиций</div></div>
+          <div class="panel-head"><h2>Сигналы</h2></div>
+          <div id="scalp-signals" class="list compact"><div class="empty">Пока не было</div></div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h2>Закрытые сделки</h2></div>
+          <div id="scalp-history" class="list compact"><div class="empty">Пока пусто</div></div>
+        </div>
+      </div>
+    </section>
+
     <!-- MetaTrader 5 -->
     <section class="col mt5-view" data-view="mt5">
       <div class="mt5-grid">
@@ -135,6 +168,7 @@
     <button data-tab="chart">📈<span>График</span></button>
     <button data-tab="positions">💼<span>Позиции</span></button>
     <button data-tab="market">🌐<span>Рынок</span></button>
+    <button data-tab="scalp">⚡<span>Скальп</span></button>
     <button data-tab="mt5">📊<span>MT5</span></button>
   </nav>
 

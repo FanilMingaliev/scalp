@@ -70,6 +70,9 @@ function connectWs() {
       case 'overview': state.overview = data; renderOverview(); break;
       case 'news': renderNews(data); break;
       case 'mt5': state.mt5 = data; renderMt5(); break;
+      case 'scalp': state.scalp = data; renderScalp(); break;
+      case 'scalp:signal': notifySignal({ ...data, symbol: data.symbol + ' (скальп)' }); break;
+      case 'scalp:closed': toast(`Скальп: ${data.symbol} закрыта (${data.reason}), ${fmtUsd(data.pnl)}`, data.pnl >= 0 ? 'ok' : 'err'); break;
       case 'mt5:deal': toast(`MT5: ${data.symbol} закрыта, ${data.profit >= 0 ? '+' : ''}${data.profit.toFixed(2)} ${state.mt5?.account?.currency || ''}`, data.profit >= 0 ? 'ok' : 'err'); break;
       case 'mt5:signal': notifySignal({ id: 'mt5-' + data.symbol + Date.now(), side: data.side, symbol: data.symbol + ' (MT5)', confidence: Math.round(Math.min(100, 60 + (Math.abs(data.z) - data.k) * 20)), entry: NaN }); break;
     }
@@ -264,6 +267,80 @@ $('#mt5-positions').addEventListener('click', async e => {
   e.target.disabled = true;
   try { await api('/api/mt5/close', { method: 'POST', body: { ticket: t } }); toast('Команда отправлена советнику, позиция закроется в течение нескольких секунд', 'ok'); }
   catch (err) { toast(err.message, 'err'); e.target.disabled = false; }
+});
+
+// ---------- Скальпинг ----------
+const loadScalp = () => api('/api/scalp').then(d => { state.scalp = d; renderScalp(); }).catch(e => { state.scalpError = e.message; renderScalp(); });
+const REASON = { TP: 'тейк', SL: 'стоп', 'время': 'по времени', manual: 'вручную' };
+function renderScalp() {
+  const d = state.scalp;
+  const st = $('#scalp-status');
+  if (!d) { st.textContent = state.scalpError ? 'выключен' : '—'; if (state.scalpError) $('#scalp-rules').textContent = state.scalpError; return; }
+  const p = d.params;
+  const fresh = d.lastScan && Date.now() - d.lastScan < (p.intervalSec * 4 + 30) * 1000;
+  st.textContent = d.status === 'error' ? 'ошибка' : fresh ? `радар ${new Date(d.lastScan).toLocaleTimeString('ru-RU')}` : 'ждём данные';
+  st.className = 'badge ' + (d.status === 'error' || !fresh ? 'test' : '');
+  $('#scalp-dot').className = 'dot ' + (d.positions.length ? 'ok' : '');
+  $('#scalp-rules').innerHTML = `Покупка по рынку, если монета за ${p.lookback} мин упала сильнее <b>${p.k}σ</b> и минимум на <b>${p.minMovePct}%</b>${p.longOnly ? '' : ' (и шорт после такого же роста)'}. ` +
+    `Стоп ${p.stopMult}σ, тейк ${p.tpMult}× стопа, выход через <b>${p.holdBars} мин</b>. Риск ${p.riskPercent}% на сделку, до ${p.maxPositions} позиций. ` +
+    `Только виртуальный счёт. Сделок мало и они идут пачками во время обвалов: в спокойный месяц может не быть ни одной.` +
+    (d.lastError ? `<br><span class="red">${esc(d.lastError)}</span>` : '');
+  const a = d.account;
+  $('#scalp-account').innerHTML = `<span><small>Баланс</small>${fmtUsd(a.balance)}</span><span><small>Капитал</small>${fmtUsd(a.equity)}</span><span><small>PnL открытых</small><b class="${a.unrealisedPnl >= 0 ? 'green' : 'red'}">${fmtUsd(a.unrealisedPnl)}</b></span>`;
+  const s = d.stats;
+  $('#scalp-stats').innerHTML = s.trades ? `Сделок ${s.trades} · прибыльных ${s.winRate}% · в среднем ${s.avgR >= 0 ? '+' : ''}${s.avgR}R · итог <b class="${s.pnl >= 0 ? 'green' : 'red'}">${fmtUsd(s.pnl)}</b> · тейк ${s.tp}, стоп ${s.sl}, по времени ${s.time}` : '<span class="muted">Сделок пока не было</span>';
+  const auto = $('#scalp-auto');
+  auto.textContent = d.autoTrade ? 'Автовход: ВКЛ' : 'Автовход: выкл';
+  auto.className = 'btn sm ' + (d.autoTrade ? 'long' : 'ghost');
+
+  const span = p.k * 1.5;
+  $('#scalp-radar').innerHTML = d.radar.slice(0, 20).map(r => {
+    const w = Math.min(Math.abs(r.z) / span, 1) * 50, hit = r.z <= -p.k && -r.move >= p.minMovePct;
+    const style = r.z < 0 ? `right:50%;width:${w}%;background:var(--short)` : `left:50%;width:${w}%;background:var(--long)`;
+    const mark = (p.k / span) * 50;
+    return `<div class="row"><b style="min-width:90px">${esc(r.symbol.replace('USDT', ''))}<br><small class="muted">${r.move >= 0 ? '+' : ''}${r.move}% за ${p.lookback}м</small></b>
+      <div class="zbar"><i style="${style}"></i><b style="left:${50 - mark}%"></b>${p.longOnly ? '' : `<b style="left:${50 + mark}%"></b>`}</div>
+      <span class="mono ${hit ? 'green' : 'muted'}">${r.z >= 0 ? '+' : ''}${r.z.toFixed(1)}σ</span></div>`;
+  }).join('') || '<div class="empty">Ждём первый проход…</div>';
+
+  $('#scalp-pos-count').textContent = d.positions.length;
+  $('#scalp-positions').innerHTML = d.positions.map(x => `
+    <div class="pos ${x.side}">
+      <div class="sig-top"><div><span class="sig-sym">${esc(x.symbol)}</span><span class="side ${x.side}">${x.side} ${x.leverage}x</span></div>
+        <span class="pnl ${x.pnl >= 0 ? 'green' : 'red'}">${fmtUsd(x.pnl)}</span></div>
+      <div class="pos-grid">
+        <span><small>Вход</small>${fmtP(x.entryPrice)}</span><span><small>Сейчас</small>${fmtP(x.markPrice)}</span><span><small>Выход через</small>${x.closeAt ? Math.max(0, Math.round((x.closeAt - Date.now()) / 60000)) + ' мин' : '—'}</span>
+        <span class="red"><small>Стоп</small>${fmtP(x.stopLoss)}</span><span class="green"><small>Тейк</small>${fmtP(x.takeProfit)}</span><span><small>Объём</small>${fmtUsd(x.notional)}</span>
+      </div>
+      <div class="sig-actions"><button class="btn sm short" data-scalpclose="${esc(x.id)}">Закрыть по рынку</button></div>
+    </div>`).join('') || '<div class="empty">Нет открытых позиций</div>';
+
+  $('#scalp-signals').innerHTML = d.signals.slice(0, 15).map(g => `
+    <div class="row"><span><b>${esc(g.symbol)}</b> <span class="side ${g.side}">${g.side}</span> <span class="muted">${new Date(g.createdAt).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</span>
+      <br><small class="muted">${g.movePct}% = ${Math.abs(g.z)}σ${g.note ? ' · ' + esc(g.note) : ''}</small></span>
+      ${g.status === 'active' ? `<button class="btn sm long" data-scalpopen="${esc(g.id)}">Открыть</button>` : `<span class="muted small">${g.status === 'taken' ? 'открыта' : 'истёк'}</span>`}</div>`).join('') || '<div class="empty">Пока не было</div>';
+
+  $('#scalp-history').innerHTML = d.history.slice(0, 50).map(h => `
+    <div class="row"><span><b>${esc(h.symbol)}</b> <span class="side ${h.side}">${h.side}</span> <span class="muted">${new Date(h.closedAt).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} · ${esc(REASON[h.reason] || h.reason)}</span></span>
+    <span class="mono ${h.pnl >= 0 ? 'green' : 'red'}">${fmtUsd(h.pnl)}</span></div>`).join('') || '<div class="empty">Пока пусто</div>';
+}
+$('#scalp-auto').addEventListener('click', async () => {
+  try { const r = await api('/api/scalp/auto', { method: 'POST', body: { enabled: !state.scalp?.autoTrade } }); state.scalp.autoTrade = r.autoTrade; renderScalp(); toast(r.autoTrade ? 'Автовход скальпинга включён' : 'Автовход скальпинга выключен', 'ok'); }
+  catch (e) { toast(e.message, 'err'); }
+});
+$('#scalp-reset').addEventListener('click', async () => {
+  if (!confirm('Сбросить виртуальный счёт скальпинга? Журнал CSV сохранится.')) return;
+  try { await api('/api/scalp/reset', { method: 'POST' }); loadScalp(); } catch (e) { toast(e.message, 'err'); }
+});
+document.querySelector('.scalp-view').addEventListener('click', async e => {
+  const c = e.target.dataset.scalpclose, o = e.target.dataset.scalpopen;
+  if (!c && !o) return;
+  e.target.disabled = true;
+  try {
+    if (c) await api('/api/scalp/close', { method: 'POST', body: { id: c } });
+    else await api('/api/scalp/open', { method: 'POST', body: { signalId: o } });
+    loadScalp();
+  } catch (err) { toast(err.message, 'err'); e.target.disabled = false; }
 });
 
 function setMode(mode) {
@@ -467,12 +544,14 @@ async function boot() {
     const [st, ov, nw] = await Promise.all([api('/api/status'), api('/api/overview'), api('/api/news')]);
     renderStatus(st); state.overview = ov; renderOverview(); renderNews(nw);
     api('/api/mt5').then(m => { state.mt5 = m; renderMt5(); }).catch(() => {});
+    loadScalp();
   } catch (e) {
     toast('Нет связи с сервером: ' + e.message, 'err');
     if (/токен|401/i.test(e.message) || isNative) openSettings();
   }
   connectWs(); loadChart(); loadHistory();
   setInterval(renderSignals, 30000);           // обновить таймеры «ещё N мин»
+  setInterval(() => { if (document.visibilityState === 'visible') loadScalp(); }, 20000);
   setInterval(() => { if (document.visibilityState === 'visible') api('/api/mt5').then(m => { state.mt5 = m; renderMt5(); }).catch(() => {}); }, 15000);
   setInterval(() => { if (document.visibilityState === 'visible') loadChart(); }, 20000);
 }

@@ -100,6 +100,21 @@ npm run backtest -- BTCUSDT --source=bybit --days=30           # свечи на
 
 Свечи качаются из публичного архива data.binance.vision (без ключей) и кешируются в `server/data/history/`. Новости, стакан и OI в истории недоступны, поэтому в бэктесте не участвуют.
 
+## Вкладка «Скальпинг»
+
+Отдельная стратегия на 1-минутных свечах со своим виртуальным счётом (не мешает основной стратегии и не зависит от `TRADING_MODE`).
+Правило: если монета за 30 минут упала сильнее 6σ (σ = ATR(240) по 1м × √30) и минимум на 3%, покупаем по рынку;
+стоп 2σ, тейк 1.5× стопа, через 30 минут выход по рынку. Одна сделка на монету за 30 минут, до 5 позиций.
+
+Проверка на истории 2024–2025 (20 монет, 1м свечи Binance, комиссия 0.11% за круг, лимит 5 позиций): 208 сделок,
+в среднем +0.26R (2024 +0.25R, 2025 +0.29R), 17 месяцев в плюсе из 22, просадка до −19R; с проскальзыванием 0.2% +0.16R.
+Сделки идут пачками во время обвалов. Классический скальп на тех же данных (возврат к середине полос Боллинджера,
+пробои уровней с объёмом, лимитные входы) даже до комиссий давал около нуля, после комиссий — минус.
+
+```
+npm run backtest -- BTCUSDT,ETHUSDT,SOLUSDT --strategy=scalp --from=2024-01 --to=2025-12
+```
+
 ## Подключение Bybit
 
 1. Создайте API-ключ на [testnet.bybit.com](https://testnet.bybit.com) (API Management → права **Contract: Orders, Positions**). Получите тестовые USDT через раздел faucet / «Demo» на testnet.
@@ -133,6 +148,11 @@ npm run backtest -- BTCUSDT --source=bybit --days=30           # свечи на
 | `MAX_OPEN_POSITIONS` | 3 | лимит одновременных позиций |
 | `AUTO_TRADE` | `false` | сервер сам открывает сделки с уверенностью от `AUTO_TRADE_MIN_CONFIDENCE` |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | — | дублировать сигналы в Telegram |
+| `SCALP_ENABLED` | `true` | вкладка «Скальпинг» (отдельная стратегия на 1м свечах, свой виртуальный счёт) |
+| `SCALP_AUTO_TRADE` | `true` | автовход на виртуальном счёте скальпинга (дальше переключается кнопкой на сайте) |
+| `SCALP_K`, `SCALP_MIN_DROP_PCT` | 6, 3 | вход, если за 30 мин падение сильнее Kσ и не меньше этого процента |
+| `SCALP_STOP_MULT`, `SCALP_TP_MULT`, `SCALP_HOLD_MIN` | 2, 1.5, 30 | стоп в σ, тейк в долях стопа, выход по времени |
+| `SCALP_RISK_PERCENT`, `SCALP_MAX_POSITIONS`, `SCALP_START_BALANCE` | 1, 5, 10000 | риск на сделку, лимит позиций, стартовый баланс |
 
 ## API
 
@@ -145,7 +165,8 @@ npm run backtest -- BTCUSDT --source=bybit --days=30           # свечи на
 | `POST /api/trades/:id/close` | закрыть по рынку |
 | `PATCH /api/trades/:id` | изменить `{stopLoss, takeProfit}` |
 | `GET /api/positions`, `/api/account`, `/api/history`, `/api/stats` | позиции, счёт, история, статистика сигналов |
-| `GET /api/journal/crypto.csv`, `/api/journal/mt5.csv` | полный журнал закрытых сделок (CSV для Excel; не обрезается и не стирается при сбросе счёта; файлы в `server/data/journal/`) |
+| `GET /api/scalp`, `POST /api/scalp/open {signalId}`, `/close {id}`, `/auto {enabled}`, `/reset` | вкладка «Скальпинг» |
+| `GET /api/journal/crypto.csv`, `/api/journal/scalp.csv`, `/api/journal/mt5.csv` | полный журнал закрытых сделок (CSV для Excel; не обрезается и не стирается при сбросе счёта; файлы в `server/data/journal/`) |
 | `GET /api/overview`, `/api/news`, `/api/candles?symbol=&interval=` | сканер, новости, свечи |
 | `WS /ws?token=` | события `signal:new`, `signal:update`, `positions`, `trade:closed`, `overview`, `news`, `status` |
 

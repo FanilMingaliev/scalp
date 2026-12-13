@@ -1,6 +1,7 @@
 // Журнал сделок: всё закрытое пишется в CSV и никогда не обрезается и не стирается
 // (в отличие от истории в paper.json, где хранится 300 последних и сброс счёта её очищает).
-// Файлы: data/journal/crypto.csv (крипта, paper или Bybit) и data/journal/mt5.csv (сделки MetaTrader).
+// Файлы: data/journal/crypto.csv (крипта, paper или Bybit), data/journal/scalp.csv (вкладка «Скальпинг»)
+// и data/journal/mt5.csv (сделки MetaTrader).
 // Открываются в Excel с русской локалью: разделитель «;», десятичная запятая, время UTC.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -9,6 +10,7 @@ import { DATA_DIR } from './config.js';
 const DIR = path.join(DATA_DIR, 'journal');
 const COLS = {
   crypto: ['closed_at_utc', 'opened_at_utc', 'mode', 'symbol', 'side', 'qty', 'entry', 'exit', 'stop', 'take', 'pnl_usdt', 'r', 'reason', 'source', 'signal_id', 'k'],
+  get scalp() { return this.crypto; },
   mt5: ['time_utc', 'ticket', 'symbol', 'side', 'volume', 'price', 'profit', 'magic', 'strategy'],
 };
 const MAGIC = { 26121001: 'US500 разворот', 26121002: 'DE40 NY ORB', 26121003: 'EURUSD Лондон', 26121004: 'XAUUSD разворот', 26121005: 'USTEC NY ORB' };
@@ -25,9 +27,9 @@ function append(kind, row) {
   } catch (e) { console.error('[journal]', e.message); }
 }
 
-export function logCryptoTrade(rec, { mode, k } = {}) {
+export function logCryptoTrade(rec, { mode, k, kind = 'crypto' } = {}) {
   const risk = rec.stopLoss && rec.entryPrice ? Math.abs(rec.entryPrice - rec.stopLoss) * rec.qty : 0;
-  append('crypto', {
+  append(kind, {
     closed_at_utc: iso(rec.closedAt || Date.now()), opened_at_utc: iso(rec.openedAt), mode, symbol: rec.symbol, side: rec.side,
     qty: rec.qty, entry: rec.entryPrice, exit: rec.exitPrice, stop: rec.stopLoss, take: rec.takeProfit,
     pnl_usdt: rec.pnl != null ? (+rec.pnl).toFixed(4) : '', r: risk ? (rec.pnl / risk).toFixed(3) : '',
