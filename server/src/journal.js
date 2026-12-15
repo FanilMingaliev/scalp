@@ -28,10 +28,11 @@ function append(kind, row) {
 }
 
 export function logCryptoTrade(rec, { mode, k, kind = 'crypto' } = {}) {
-  const risk = rec.stopLoss && rec.entryPrice ? Math.abs(rec.entryPrice - rec.stopLoss) * rec.qty : 0;
+  const stop = rec.stopLoss0 ?? rec.stopLoss, qty = rec.qty0 ?? rec.qty; // исходные стоп и объём (после первого тейка они меняются)
+  const risk = stop && rec.entryPrice ? Math.abs(rec.entryPrice - stop) * qty : 0;
   append(kind, {
     closed_at_utc: iso(rec.closedAt || Date.now()), opened_at_utc: iso(rec.openedAt), mode, symbol: rec.symbol, side: rec.side,
-    qty: rec.qty, entry: rec.entryPrice, exit: rec.exitPrice, stop: rec.stopLoss, take: rec.takeProfit,
+    qty, entry: rec.entryPrice, exit: rec.exitPrice, stop, take: rec.takeProfit,
     pnl_usdt: rec.pnl != null ? (+rec.pnl).toFixed(4) : '', r: risk ? (rec.pnl / risk).toFixed(3) : '',
     reason: rec.reason, source: rec.source, signal_id: rec.signalId, k,
   });
