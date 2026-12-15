@@ -40,6 +40,9 @@ export class PaperTrader extends EventEmitter {
     this.market = market;
     this.config = config;
     this.store = new JsonStore(storeName, { balance: config.paperStartBalance, positions: [], history: [] });
+    // комиссии на сторону: тейкер для рыночных заявок, мейкер для лимиток (лимитный вход и тейки скальпа)
+    this.takerFee = config.takerFee ?? FEE;
+    this.makerFee = config.makerFee ?? FEE;
     this.prices = new Map();
     this.timer = setInterval(() => this.tick().catch(() => {}), 3000);
     this.timer.unref?.();
@@ -68,21 +71,40 @@ export class PaperTrader extends EventEmitter {
       p.markPrice = px;
       p.pnl = this._pnl(p, px);
       const long = p.side === 'LONG';
-      if (p.stopLoss && (long ? px <= p.stopLoss : px >= p.stopLoss)) this._close(p, p.stopLoss, 'SL');
+      if (p.stopLoss && (long ? px <= p.stopLoss : px >= p.stopLoss)) this._close(p, p.stopLoss, p.tp1Done ? 'BE' : 'SL');
       else if (p.takeProfit && (long ? px >= p.takeProfit : px <= p.takeProfit)) this._close(p, p.takeProfit, 'TP');
+      else if (p.tp1 && !p.tp1Done && (long ? px >= p.tp1 : px <= p.tp1)) this._partial(p);
     }
     this.store.save();
     this.emit('update');
   }
 
-  _pnl(p, px) {
+  _exitFee(p, reason) { return reason === 'TP' || reason === 'TP1' ? (p.tpFee ?? this.takerFee) : this.takerFee; }
+
+  // PnL остатка позиции (с комиссиями входа и выхода) плюс уже зафиксированное на первом тейке
+  _pnl(p, px, reason = null) {
     const gross = (p.side === 'LONG' ? px - p.entryPrice : p.entryPrice - px) * p.qty;
-    return gross - p.entryPrice * p.qty * FEE - px * p.qty * FEE;
+    return (p.realized || 0) + gross - p.entryPrice * p.qty * (p.feeIn ?? this.takerFee) - px * p.qty * this._exitFee(p, reason);
+  }
+
+  // Первый тейк: закрываем долю позиции и переносим стоп остатка в безубыток
+  _partial(p) {
+    const q = p.qty * (p.tp1Share ?? 0.5);
+    const part = { ...p, qty: q, realized: 0 };
+    const pnl = this._pnl(part, p.tp1, 'TP1');
+    this.d.balance += pnl;
+    p.realized = (p.realized || 0) + pnl;
+    p.margin *= (p.qty - q) / p.qty;
+    p.qty -= q;
+    p.tp1Done = true;
+    p.stopLoss = p.entryPrice;
+    p.pnl = this._pnl(p, p.markPrice);
+    this.emit('partial', { ...p, exitPrice: p.tp1, partPnl: pnl });
   }
 
   _close(p, px, reason) {
-    const pnl = this._pnl(p, px);
-    this.d.balance += pnl;
+    const pnl = this._pnl(p, px, reason);
+    this.d.balance += pnl - (p.realized || 0);
     this.d.positions = this.d.positions.filter(x => x.id !== p.id);
     const rec = { ...p, exitPrice: px, pnl, reason, closedAt: Date.now() };
     delete rec.markPrice;
@@ -103,18 +125,23 @@ export class PaperTrader extends EventEmitter {
   async history() { return this.d.history; }
 
   async open(req) {
-    const price = await this.price(req.symbol);
+    // req.price — цена исполнения лимитной заявки (только для виртуального счёта), иначе текущая цена
+    const price = req.price ? +req.price : await this.price(req.symbol);
     const { sl, tp } = resolveLevels(req, price);
     const inst = await this.market.instrument(req.symbol).catch(() => ({ qtyStep: 0, minQty: 0, tickSize: 0 }));
     const leverage = +req.leverage || this.config.defaultLeverage;
     const acc = await this.account();
     const size = sizePosition({ balance: acc.available, price, sl, riskPercent: +req.riskPercent || this.config.defaultRiskPercent, usd: req.usd, leverage, qtyStep: inst.qtyStep, minQty: inst.minQty });
     if (size.margin > acc.available) throw new Error('Недостаточно свободной маржи');
+    const feeIn = req.maker ? this.makerFee : this.takerFee;
     const pos = {
       id: crypto.randomUUID(), symbol: req.symbol, side: req.side, qty: size.qty, entryPrice: price, markPrice: price,
       leverage, margin: size.margin, notional: size.notional, stopLoss: sl, takeProfit: tp,
-      pnl: -price * size.qty * FEE, openedAt: Date.now(), signalId: req.signalId || null, source: req.source || 'manual',
-      closeAt: req.closeAt || null,
+      pnl: -price * size.qty * feeIn, openedAt: Date.now(), signalId: req.signalId || null, source: req.source || 'manual',
+      closeAt: req.closeAt || null, feeIn, tpFee: req.maker ? this.makerFee : this.takerFee,
+      // исходные стоп и объём — для расчёта R, когда стоп уже в безубытке, а часть позиции закрыта
+      stopLoss0: sl, qty0: size.qty,
+      ...(req.tp1 ? { tp1: +req.tp1, tp1Share: +req.tp1Share || 0.5, tp1Done: false, realized: 0 } : {}),
     };
     this.d.positions.push(pos);
     this.store.save();

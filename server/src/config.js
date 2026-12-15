@@ -89,6 +89,16 @@ export const config = {
     maxPositions: num('SCALP_MAX_POSITIONS', 5),
     intervalSec: num('SCALP_INTERVAL_SEC', 15),
     startBalance: num('SCALP_START_BALANCE', 10000),
+    // Режим: reversal — отскок после обвала на 1м (по умолчанию); breakout — «сжатие и пробой» на 5м с фильтром 30м,
+    // лонг и шорт, лимитный вход, 50% на первом тейке и остаток в безубыток (эксперимент, на истории в минусе)
+    mode: env('SCALP_MODE', 'reversal').toLowerCase(),
+    boSqueeze: num('SCALP_BO_SQUEEZE', 1.1),        // сжатие: ширина полос ≤ 1.1 × минимума за сутки
+    boHoldMinutes: num('SCALP_BO_HOLD_MIN', 30),
+    boTp1R: num('SCALP_BO_TP1_R', 1),               // первый тейк в R (R = расстояние до стопа)
+    boTp2R: num('SCALP_BO_TP2_R', 2),
+    boTp1Share: num('SCALP_BO_TP1_SHARE', 0.5),     // доля позиции, которая закрывается на первом тейке
+    makerFee: num('SCALP_MAKER_FEE', 0.0002),       // лимитные заявки (вход и тейки в режиме breakout)
+    takerFee: num('SCALP_TAKER_FEE', 0.00055),
   },
 
   telegram: { token: env('TELEGRAM_BOT_TOKEN', ''), chatId: env('TELEGRAM_CHAT_ID', '') },

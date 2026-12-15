@@ -76,3 +76,77 @@ test('Скальп: движок открывает виртуальную сд�
   assert.equal(after.stats.trades, 1);
   eng.store.flush(); eng.trader.store.flush();
 });
+
+// Режим «Сжатие и пробой»: тренд 30м вверх, сутки широкого хода на 5м, затем узкий час и пробой вверх
+function squeezeMarket() {
+  const now = Math.floor(Date.now() / 300e3) * 300; // начало текущей 5-минутки
+  const c5 = [];
+  let p = 100;
+  const n = 330;
+  for (let i = 0; i < n; i++) {
+    const t = now - (n - i) * 300;
+    const narrow = i >= n - 40;
+    const amp = narrow ? 0.0003 : 0.006;
+    const o = p; p = p * (1 + (i % 2 ? amp : -amp));
+    c5.push({ time: t, open: o, high: Math.max(o, p) * (1 + amp / 4), low: Math.min(o, p) * (1 - amp / 4), close: p, volume: 1 });
+  }
+  const last = c5.at(-1); // пробой: последняя закрытая свеча закрывается выше часа
+  last.close = last.open * 1.004; last.high = last.close * 1.0001;
+  const c30 = Array.from({ length: 160 }, (_, i) => { const t = Math.floor(now / 1800) * 1800 - (160 - i) * 1800; const c = 80 + i * 0.13; return { time: t, open: c - 0.1, high: c + 0.1, low: c - 0.2, close: c, volume: 1 }; });
+  const forming = { time: now, open: last.close, high: last.close, low: last.close, close: last.close, volume: 1 };
+  return { c5: [...c5, forming], c30, last };
+}
+
+test('Скальп-пробой: лимитка, исполнение, 50% на первом тейке, остаток закрывается в безубыток', async () => {
+  const { c5, c30, last } = squeezeMarket();
+  let price = last.close;
+  const market = {
+    klines: async (_s, i, limit) => (i === '5' ? c5 : c30).slice(-limit),
+    tickers: async () => [{ symbol: 'TESTUSDT', price }],
+    instrument: async () => ({ qtyStep: 0, minQty: 0, tickSize: 0 }),
+  };
+  const cfg = { ...config, scalp: { ...config.scalp, mode: 'breakout', autoTrade: true, startBalance: 10000 } };
+  const eng = new ScalpEngine({ market, config: cfg, log: { info() {}, warn() {}, error() {} }, getUniverse: () => ['TESTUSDT'] });
+  clearInterval(eng.trader.timer);
+  await eng.trader.reset();
+  await eng.scanOnce(['TESTUSDT']);
+  let st = await eng.state();
+  assert.equal(st.mode, 'breakout');
+  const sq = st.signals.filter(x => x.strategy === 'squeeze');
+  assert.equal(sq.length, 1);
+  const s = sq[0];
+  assert.equal(s.side, 'LONG');
+  assert.equal(s.status, 'order');        // лимитка стоит, позиции ещё нет
+  assert.equal(st.positions.length, 0);
+  // цена вернулась ниже цены сигнала — лимитка исполняется по цене сигнала
+  price = s.entry * 0.9999;
+  eng.cache.clear();
+  await eng.fillOrders(Date.now());
+  st = await eng.state();
+  assert.equal(st.positions.length, 1);
+  const pos = st.positions[0];
+  assert.equal(pos.entryPrice, s.entry);
+  const risk = (pos.entryPrice - pos.stopLoss) * pos.qty;
+  assert.ok(Math.abs(risk - 100) < 1, `risk ${risk}`);
+  // первый тейк: половина закрыта, стоп в безубытке
+  price = s.tp1 * 1.0001;
+  await eng.trader.tick();
+  st = await eng.state();
+  assert.equal(st.positions[0].tp1Done, true);
+  assert.equal(st.positions[0].stopLoss, pos.entryPrice);
+  assert.ok(Math.abs(st.positions[0].qty - pos.qty0 / 2) < 1e-9);
+  // откат к цене входа — остаток закрывается в безубыток, итог около +0.5R минус комиссии
+  price = pos.entryPrice;
+  await eng.trader.tick();
+  st = await eng.state();
+  assert.equal(st.positions.length, 0);
+  const h = st.history[0];
+  assert.equal(h.reason, 'BE');
+  // +0.5R минус комиссии: вход мейкером, первый тейк мейкером, остаток в безубыток по рынку (тейкер)
+  const N = pos.qty0 * pos.entryPrice, mk = config.scalp.makerFee, tk = config.scalp.takerFee;
+  const expected = (s.tp1 - pos.entryPrice) * pos.qty0 / 2 - N * mk - (N / 2) * (s.tp1 / pos.entryPrice) * mk - (N / 2) * tk;
+  assert.ok(Math.abs(h.pnl - expected) < 1e-6, `pnl ${h.pnl} vs ${expected}`);
+  assert.ok(Math.abs(st.account.balance - (10000 + h.pnl)) < 1e-6);
+  assert.equal(st.stats.tp1, 1);
+  eng.store.flush(); eng.trader.store.flush();
+});

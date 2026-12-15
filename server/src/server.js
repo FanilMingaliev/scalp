@@ -208,7 +208,7 @@ function pushScalp() {
 if (scalp) {
   scalp.on('update', pushScalp);
   scalp.on('signal', s => broadcast('scalp:signal', s));
-  scalp.on('closed', rec => { logCryptoTrade(rec, { mode: 'paper', k: config.scalp.k, kind: 'scalp' }); broadcast('scalp:closed', rec); pushScalp(); });
+  scalp.on('closed', rec => { logCryptoTrade(rec, { mode: 'paper', k: config.scalp.mode === 'breakout' ? 'squeeze' : config.scalp.k, kind: 'scalp' }); broadcast('scalp:closed', rec); pushScalp(); });
 }
 let posBusy = false;
 trader.on('update', async () => {
@@ -258,7 +258,9 @@ server.listen(config.port, '0.0.0.0', () => {
   console.log('============================================\n');
   scanner.start();
   if (scalp) {
-    console.log(` Скальпинг:         K=${config.scalp.k}σ за ${config.scalp.lookback} мин, выход через ${config.scalp.holdMinutes} мин, автовход ${scalp.autoTrade ? 'ВКЛ' : 'выкл'} (виртуальный счёт)`);
+    console.log(config.scalp.mode === 'breakout'
+      ? ` Скальпинг:         сжатие и пробой 5м/30м, лонг и шорт, лимитный вход, автовход ${scalp.autoTrade ? 'ВКЛ' : 'выкл'} (виртуальный счёт)`
+      : ` Скальпинг:         K=${config.scalp.k}σ за ${config.scalp.lookback} мин, выход через ${config.scalp.holdMinutes} мин, автовход ${scalp.autoTrade ? 'ВКЛ' : 'выкл'} (виртуальный счёт)`);
     scalp.start();
   }
 });
