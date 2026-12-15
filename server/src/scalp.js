@@ -259,7 +259,15 @@ export class ScalpEngine extends EventEmitter {
     }
   }
 
-  async reset() { await this.trader.reset(); }
+  // Сброс счёта очищает и список сигналов: иначе после сброса на экране остаются старые «открыта»
+  async reset() {
+    await this.trader.reset();
+    this.store.data.signals = [];
+    this.radar.clear();
+    this.cache.clear();
+    this.store.save();
+    this.emit('update');
+  }
 
   stats() {
     const h = this.trader.d.history;
