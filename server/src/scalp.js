@@ -15,6 +15,7 @@ import { reversalSeries, reversalSignal } from './strategy.js';
 import { PaperTrader } from './trader.js';
 import { JsonStore } from './store.js';
 import { squeezeSignal, SQUEEZE, need5, need30 } from './squeeze.js';
+import { pullbackSignal, PULLBACK, needPb5, needPb60 } from './pullback.js';
 
 export const SCALP = { lookback: 30, k: 6, minMovePct: 3, holdBars: 30, stopMult: 2, tpMult: 1.5, atrPeriod: 240, longOnly: true, barMinutes: 1 };
 
@@ -28,6 +29,17 @@ export function scalpSignal(candles, price = null, p = SCALP) {
   const rs = reversalSeries(candles, p);
   return reversalSignal(rs, candles.length - 1, price, p);
 }
+
+export const pullbackParams = c => ({
+  ...PULLBACK, offsetAtr: c.pbOffsetAtr ?? PULLBACK.offsetAtr, stopAtr: c.pbStopAtr ?? PULLBACK.stopAtr, tpAtr: c.pbTpAtr ?? PULLBACK.tpAtr,
+  holdMinutes: c.pbHoldMinutes ?? PULLBACK.holdMinutes, orderMinutes: c.pbOrderMinutes ?? PULLBACK.orderMinutes,
+});
+
+// Режимы с лимитным входом на 5м свечах: какие свечи нужны и как считать сигнал
+const LIMIT_MODES = {
+  breakout: { tf: '30', tfSec: 1800, need: p => [need5(p), need30(p)], signal: squeezeSignal, strategy: 'squeeze' },
+  pullback: { tf: '60', tfSec: 3600, need: p => [needPb5(p), needPb60(p)], signal: pullbackSignal, strategy: 'pullback' },
+};
 
 export const squeezeParams = c => ({
   ...SQUEEZE, squeeze: c.boSqueeze ?? SQUEEZE.squeeze, holdMinutes: c.boHoldMinutes ?? SQUEEZE.holdMinutes,
@@ -49,9 +61,9 @@ export class ScalpEngine extends EventEmitter {
     super();
     this.market = market;
     this.cfg = config.scalp;
-    this.mode = this.cfg.mode === 'breakout' ? 'breakout' : 'reversal';
+    this.mode = LIMIT_MODES[this.cfg.mode] ? this.cfg.mode : 'reversal';
     this.p = scalpParams(this.cfg);
-    this.bo = squeezeParams(this.cfg);
+    this.bo = this.mode === 'pullback' ? pullbackParams(this.cfg) : squeezeParams(this.cfg);
     this.log = log;
     this.getUniverse = getUniverse;
     this.trader = new PaperTrader({
@@ -96,7 +108,7 @@ export class ScalpEngine extends EventEmitter {
   stop() { this.running = false; clearInterval(this.exitTimer); }
 
   async scanOnce(universe) {
-    if (this.mode === 'breakout') return this.scanBreakout(universe);
+    if (LIMIT_MODES[this.mode]) return this.scanLimit(universe);
     const p = this.p;
     const need = p.atrPeriod * 3 + p.lookback; // запас, чтобы ATR Уайлдера успел «прогреться»
     const results = await pool(universe, 4, async symbol => {
@@ -132,19 +144,20 @@ export class ScalpEngine extends EventEmitter {
     return c;
   }
 
-  // ---------- Режим «Сжатие и пробой» (5м вход, фильтр 30м, лимитный вход) ----------
-  async scanBreakout(universe) {
-    const p = this.bo;
+  // ---------- Режимы с лимитным входом на 5м: «Сжатие и пробой» (фильтр 30м) и «Лимитки на откате» (фильтр 1ч) ----------
+  async scanLimit(universe) {
+    const p = this.bo, M = LIMIT_MODES[this.mode];
+    const [n5, nTf] = M.need(p);
     const now = Date.now();
     const bar = Math.floor(now / 300e3); // текущая 5-минутка: свечи перечитываем один раз за 5 минут
     const results = await pool(universe, 4, async symbol => {
       const cached = this.cache.get(symbol);
       if (cached?.bar === bar) return null;
-      const [k5, k30] = await Promise.all([this.market.klines(symbol, '5', need5(p) + 2), this.market.klines(symbol, '30', need30(p) + 2)]);
+      const [k5, kTf] = await Promise.all([this.market.klines(symbol, '5', n5 + 2), this.market.klines(symbol, M.tf, nTf + 2)]);
       const c5 = k5.filter(c => (c.time + 300) * 1000 <= now);    // только закрытые свечи
-      const c30 = k30.filter(c => (c.time + 1800) * 1000 <= now);
+      const cTf = kTf.filter(c => (c.time + M.tfSec) * 1000 <= now);
       this.cache.set(symbol, { bar });
-      const sig = squeezeSignal(c5, c30, p);
+      const sig = M.signal(c5, cTf, p);
       return sig && { symbol, price: k5.at(-1)?.close ?? sig.close, sig };
     });
     for (const r of results) {
@@ -152,9 +165,10 @@ export class ScalpEngine extends EventEmitter {
       const v = r.sig;
       this.radar.set(r.symbol, {
         symbol: r.symbol, price: r.price, trend: v.trend, ratio: v.ratio != null ? +v.ratio.toFixed(2) : null, squeezed: v.squeezed,
-        rangeHigh: v.rangeHigh, rangeLow: v.rangeLow, updatedAt: now,
+        rangeHigh: v.rangeHigh, rangeLow: v.rangeLow, atrPct: v.atrPct != null ? +v.atrPct.toFixed(3) : null,
+        limit: v.levels?.entry ?? null, updatedAt: now,
       });
-      if (v.triggered) await this.onBreakout(r.symbol, v, now);
+      if (v.triggered) await this.onLimitSignal(r.symbol, v, now);
     }
     await this.fillOrders(now);
     for (const s of this.signals) if (s.status === 'active' && s.expiresAt <= now) s.status = 'expired';
@@ -163,17 +177,21 @@ export class ScalpEngine extends EventEmitter {
     this.lastScan = now;
   }
 
-  async onBreakout(symbol, v, now) {
-    if (this.signals.some(s => s.symbol === symbol && s.barTime === v.time)) return;
+  async onLimitSignal(symbol, v, now) {
+    const strategy = LIMIT_MODES[this.mode].strategy;
+    if (this.signals.some(s => s.symbol === symbol && s.barTime === v.time && s.strategy === strategy)) return;
+    // по монете уже стоит заявка или открыта позиция — новую не ставим (так же считалась история)
+    if (this.signals.some(s => s.symbol === symbol && s.status === 'order')) return;
+    if ((await this.trader.positions()).some(p => p.symbol === symbol)) return;
     const L = v.levels;
     const sig = {
-      id: crypto.randomUUID(), symbol, side: v.side, status: 'active', strategy: 'squeeze', barTime: v.time,
+      id: crypto.randomUUID(), symbol, side: v.side, status: 'active', strategy, barTime: v.time,
       entry: L.entry, stopLoss: L.stopLoss, tp1: L.tp1, takeProfit: L.takeProfit, riskPercent: +L.riskPercent.toFixed(3),
       ratio: v.ratio != null ? +v.ratio.toFixed(2) : null, trend: v.trend, holdMinutes: this.bo.holdMinutes,
       createdAt: now, expiresAt: now + this.bo.orderMinutes * 60e3,
     };
     this.signals.push(sig);
-    this.log.info(`[scalp] ${sig.side} ${symbol}: пробой после сжатия, лимитка ${sig.entry}`);
+    if (this.mode === 'breakout') this.log.info(`[scalp] ${sig.side} ${symbol}: пробой после сжатия, лимитка ${sig.entry}`);
     this.emit('signal', sig);
     if (this.autoTrade) await this.open(sig.id, 'scalp-auto').catch(e => { sig.note = e.message; });
   }
@@ -184,7 +202,7 @@ export class ScalpEngine extends EventEmitter {
     if (!orders.length) return;
     await this.trader.refreshPrices();
     for (const s of orders) {
-      if (s.expiresAt <= now) { s.status = 'expired'; s.note = 'лимитка не исполнилась за 5 минут'; continue; }
+      if (s.expiresAt <= now) { s.status = 'expired'; s.note = `лимитка не исполнилась за ${this.bo.orderMinutes} мин`; continue; }
       const px = this.trader.prices.get(s.symbol);
       if (px == null || (s.side === 'LONG' ? px >= s.entry : px <= s.entry)) continue;
       try { await this.fill(s, s.source || 'scalp-auto'); }
@@ -198,7 +216,7 @@ export class ScalpEngine extends EventEmitter {
     if (open.some(p => p.symbol === s.symbol)) throw new Error(`По ${s.symbol} уже есть позиция`);
     const pos = await this.trader.open({
       symbol: s.symbol, side: s.side, price: s.entry, maker: true, stopLoss: s.stopLoss, takeProfit: s.takeProfit,
-      tp1: s.tp1, tp1Share: this.bo.tp1Share, riskPercent: this.cfg.riskPercent, leverage: this.cfg.leverage,
+      tp1: s.tp1, tp1Share: this.bo.tp1Share ?? 0.5, riskPercent: this.cfg.riskPercent, leverage: this.cfg.leverage,
       signalId: s.id, source, closeAt: Date.now() + s.holdMinutes * 60e3,
     });
     s.status = 'taken'; s.tradeId = pos.id;
@@ -231,7 +249,7 @@ export class ScalpEngine extends EventEmitter {
     const s = this.signals.find(x => x.id === signalId);
     if (!s) throw new Error('Сигнал не найден');
     if (s.status !== 'active') throw new Error(`Сигнал уже неактуален (${s.status})`);
-    if (this.mode === 'breakout') { // ставим лимитку, исполнит fillOrders
+    if (LIMIT_MODES[this.mode]) { // ставим лимитку, исполнит fillOrders
       const open = await this.trader.positions();
       if (open.some(p => p.symbol === s.symbol)) throw new Error(`По ${s.symbol} уже есть позиция`);
       s.status = 'order'; s.source = source; this.store.save(); this.emit('update');
@@ -280,8 +298,10 @@ export class ScalpEngine extends EventEmitter {
       status: this.status, lastError: this.lastError, lastScan: this.lastScan, scanMs: this.scanMs, autoTrade: this.autoTrade,
       mode: this.mode, bo: this.bo,
       params: { ...this.p, riskPercent: this.cfg.riskPercent, leverage: this.cfg.leverage, maxPositions: this.cfg.maxPositions, intervalSec: this.cfg.intervalSec },
-      radar: [...this.radar.values()].filter(x => now - x.updatedAt < (this.mode === 'breakout' ? 11 : 5) * 60e3)
-        .sort(this.mode === 'breakout' ? (a, b) => (a.ratio ?? 99) - (b.ratio ?? 99) : (a, b) => (this.p.longOnly ? a.z - b.z : Math.abs(b.z) - Math.abs(a.z))),
+      radar: [...this.radar.values()].filter(x => now - x.updatedAt < (LIMIT_MODES[this.mode] ? 11 : 5) * 60e3)
+        .sort(this.mode === 'breakout' ? (a, b) => (a.ratio ?? 99) - (b.ratio ?? 99)
+          : this.mode === 'pullback' ? (a, b) => (b.atrPct ?? 0) - (a.atrPct ?? 0)
+          : (a, b) => (this.p.longOnly ? a.z - b.z : Math.abs(b.z) - Math.abs(a.z))),
       signals: this.signals.slice(-50).reverse(),
       account: await this.trader.account(), positions: await this.trader.positions(),
       history: this.trader.d.history.slice(0, 100), stats: this.stats(),

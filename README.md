@@ -153,6 +153,9 @@ npm run backtest -- BTCUSDT,ETHUSDT,SOLUSDT --strategy=scalp --from=2024-01 --to
 | `SCALP_K`, `SCALP_MIN_DROP_PCT` | 6, 3 | вход, если за 30 мин падение сильнее Kσ и не меньше этого процента |
 | `SCALP_STOP_MULT`, `SCALP_TP_MULT`, `SCALP_HOLD_MIN` | 2, 1.5, 30 | стоп в σ, тейк в долях стопа, выход по времени |
 | `SCALP_RISK_PERCENT`, `SCALP_MAX_POSITIONS`, `SCALP_START_BALANCE` | 1, 5, 10000 | риск на сделку, лимит позиций, стартовый баланс |
+| `SCALP_MODE` | `reversal` | `reversal` — отскок после обвала (1м); `breakout` — сжатие и пробой (5м); `pullback` — лимитки на откате по тренду 1ч (5м). `breakout` и `pullback` — эксперименты, на истории в минусе |
+| `SCALP_PB_OFFSET_ATR`, `SCALP_PB_STOP_ATR`, `SCALP_PB_TP_ATR` | 3, 3, 2 | `pullback`: лимитка на N ATR(14, 5м) от закрытия свечи, стоп и тейк от цены входа в ATR |
+| `SCALP_PB_ORDER_MIN`, `SCALP_PB_HOLD_MIN` | 10, 30 | `pullback`: сколько живёт заявка и максимум минут в сделке |
 
 ## API
 
