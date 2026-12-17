@@ -7,6 +7,7 @@ import path from 'node:path';
 
 process.env.SR_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'sr-scalp-'));
 const { scalpSignal, ScalpEngine, SCALP } = await import('../src/scalp.js');
+const { pullbackSignal } = await import('../src/pullback.js');
 const { runScalp } = await import('../src/backtest.js');
 const { config } = await import('../src/config.js');
 
@@ -153,5 +154,53 @@ test('Скальп-пробой: лимитка, исполнение, 50% на 
   st = await eng.state();
   assert.equal(st.signals.length, 0);
   assert.equal(st.history.length, 0);
+  eng.store.flush(); eng.trader.store.flush();
+});
+
+// Режим «Лимитки на откате»: тренд 1ч вверх → лимитка на 3 ATR ниже закрытия, исполнение, выход по тейку
+test('Скальп-откат: лимитка ниже цены по тренду 1ч, исполнение и тейк', async () => {
+  const now = Math.floor(Date.now() / 300e3) * 300;
+  const c5 = Array.from({ length: 80 }, (_, i) => { const t = now - (80 - i) * 300; const c = 100 + (i % 2 ? 0.5 : -0.5); return { time: t, open: 100, high: c + 0.5, low: c - 0.5, close: c, volume: 1 }; });
+  c5.push({ time: now, open: 100, high: 100, low: 100, close: 100, volume: 1 }); // текущая незакрытая свеча
+  const c60 = Array.from({ length: 160 }, (_, i) => { const t = Math.floor(now / 3600) * 3600 - (160 - i) * 3600; const c = 80 + i * 0.13; return { time: t, open: c - 0.1, high: c + 0.1, low: c - 0.2, close: c, volume: 1 }; });
+  const closed = c5.slice(0, -1);
+  const sig = pullbackSignal(closed, c60.slice(0, -1));
+  assert.equal(sig.trend, 'up');
+  assert.equal(sig.side, 'LONG');
+  assert.ok(Math.abs(sig.levels.entry - (sig.close - 3 * sig.atr)) < 1e-9);
+  assert.ok(Math.abs(sig.levels.stopLoss - (sig.levels.entry - 3 * sig.atr)) < 1e-9);
+  assert.ok(Math.abs(sig.levels.takeProfit - (sig.levels.entry + 2 * sig.atr)) < 1e-9);
+
+  let price = 100;
+  const market = {
+    klines: async (_s, i, limit) => (i === '5' ? c5 : c60).slice(-limit),
+    tickers: async () => [{ symbol: 'TESTUSDT', price }],
+    instrument: async () => ({ qtyStep: 0, minQty: 0, tickSize: 0 }),
+  };
+  const cfg = { ...config, scalp: { ...config.scalp, mode: 'pullback', autoTrade: true, startBalance: 10000 } };
+  const eng = new ScalpEngine({ market, config: cfg, log: { info() {}, warn() {}, error() {} }, getUniverse: () => ['TESTUSDT'] });
+  clearInterval(eng.trader.timer);
+  await eng.trader.reset();
+  await eng.scanOnce(['TESTUSDT']);
+  let st = await eng.state();
+  assert.equal(st.mode, 'pullback');
+  const s = st.signals.find(x => x.strategy === 'pullback');
+  assert.equal(s.status, 'order');
+  assert.equal(st.positions.length, 0);
+  // пока цена выше лимитки — заявка ждёт; ещё один проход не ставит вторую заявку по той же монете
+  eng.cache.clear();
+  await eng.scanOnce(['TESTUSDT']);
+  assert.equal((await eng.state()).signals.filter(x => x.status === 'order').length, 1);
+  price = s.entry * 0.9999;
+  await eng.fillOrders(Date.now());
+  st = await eng.state();
+  assert.equal(st.positions.length, 1);
+  assert.equal(st.positions[0].entryPrice, s.entry);
+  price = s.takeProfit * 1.001;
+  await eng.trader.tick();
+  st = await eng.state();
+  assert.equal(st.positions.length, 0);
+  assert.equal(st.history[0].reason, 'TP');
+  assert.ok(st.history[0].pnl > 0);
   eng.store.flush(); eng.trader.store.flush();
 });

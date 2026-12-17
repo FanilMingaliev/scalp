@@ -258,7 +258,9 @@ server.listen(config.port, '0.0.0.0', () => {
   console.log('============================================\n');
   scanner.start();
   if (scalp) {
-    console.log(config.scalp.mode === 'breakout'
+    console.log(config.scalp.mode === 'pullback'
+      ? ` Скальпинг:         лимитки на откате по тренду 1ч (5м), лонг и шорт, автовход ${scalp.autoTrade ? 'ВКЛ' : 'выкл'} (виртуальный счёт)`
+      : config.scalp.mode === 'breakout'
       ? ` Скальпинг:         сжатие и пробой 5м/30м, лонг и шорт, лимитный вход, автовход ${scalp.autoTrade ? 'ВКЛ' : 'выкл'} (виртуальный счёт)`
       : ` Скальпинг:         K=${config.scalp.k}σ за ${config.scalp.lookback} мин, выход через ${config.scalp.holdMinutes} мин, автовход ${scalp.autoTrade ? 'ВКЛ' : 'выкл'} (виртуальный счёт)`);
     scalp.start();

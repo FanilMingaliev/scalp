@@ -90,14 +90,20 @@ export const config = {
     intervalSec: num('SCALP_INTERVAL_SEC', 15),
     startBalance: num('SCALP_START_BALANCE', 10000),
     // Режим: reversal — отскок после обвала на 1м (по умолчанию); breakout — «сжатие и пробой» на 5м с фильтром 30м,
-    // лонг и шорт, лимитный вход, 50% на первом тейке и остаток в безубыток (эксперимент, на истории в минусе)
+    // лонг и шорт, лимитный вход, 50% на первом тейке и остаток в безубыток (эксперимент, на истории в минусе);
+    // pullback — «лимитки на откате по тренду»: тренд 1ч, лимитка на 3 ATR(5м) от цены, стоп 3 ATR, тейк 2 ATR, 30 мин (эксперимент, на истории −0.11R)
     mode: env('SCALP_MODE', 'reversal').toLowerCase(),
+    pbOffsetAtr: num('SCALP_PB_OFFSET_ATR', 3),     // на сколько ATR(14, 5м) ниже/выше закрытия стоит лимитка
+    pbStopAtr: num('SCALP_PB_STOP_ATR', 3),         // стоп от цены входа, в ATR
+    pbTpAtr: num('SCALP_PB_TP_ATR', 2),             // тейк от цены входа, в ATR
+    pbHoldMinutes: num('SCALP_PB_HOLD_MIN', 30),
+    pbOrderMinutes: num('SCALP_PB_ORDER_MIN', 10),  // сколько живёт заявка
     boSqueeze: num('SCALP_BO_SQUEEZE', 1.1),        // сжатие: ширина полос ≤ 1.1 × минимума за сутки
     boHoldMinutes: num('SCALP_BO_HOLD_MIN', 30),
     boTp1R: num('SCALP_BO_TP1_R', 1),               // первый тейк в R (R = расстояние до стопа)
     boTp2R: num('SCALP_BO_TP2_R', 2),
     boTp1Share: num('SCALP_BO_TP1_SHARE', 0.5),     // доля позиции, которая закрывается на первом тейке
-    makerFee: num('SCALP_MAKER_FEE', 0.0002),       // лимитные заявки (вход и тейки в режиме breakout)
+    makerFee: num('SCALP_MAKER_FEE', 0.0002),       // лимитные заявки (вход и тейки в режимах breakout и pullback)
     takerFee: num('SCALP_TAKER_FEE', 0.00055),
   },
 
