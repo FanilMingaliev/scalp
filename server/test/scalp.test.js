@@ -149,6 +149,11 @@ test('Скальп-пробой: лимитка, исполнение, 50% на 
   assert.ok(Math.abs(h.pnl - expected) < 1e-6, `pnl ${h.pnl} vs ${expected}`);
   assert.ok(Math.abs(st.account.balance - (10000 + h.pnl)) < 1e-6);
   assert.equal(st.stats.tp1, 1);
+  // сброс счёта очищает позиции, историю и список сигналов
+  await eng.reset();
+  st = await eng.state();
+  assert.equal(st.signals.length, 0);
+  assert.equal(st.history.length, 0);
   eng.store.flush(); eng.trader.store.flush();
 });
 

@@ -273,6 +273,35 @@ $('#mt5-positions').addEventListener('click', async e => {
 const loadScalp = () => api('/api/scalp').then(d => { state.scalp = d; renderScalp(); }).catch(e => { state.scalpError = e.message; renderScalp(); });
 const REASON = { TP: 'тейк', SL: 'стоп', BE: 'безубыток', 'время': 'по времени', manual: 'вручную' };
 const scalpReason = h => (h.tp1Done ? 'тейк 1 → ' : '') + (REASON[h.reason] || h.reason);
+const pctFrom = (x, e) => (x == null || !e ? '' : ` <small class="muted">${x >= e ? '+' : ''}${((x / e - 1) * 100).toFixed(2)}%</small>`);
+function scalpSignalCard(g) {
+  const t = g.trade;
+  const when = new Date(g.createdAt).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  let status, cls = '';
+  if (t && t.open) { status = 'позиция открыта'; cls = 'live'; }
+  else if (t) { status = `закрыта: ${scalpReason(t)}`; }
+  else status = { active: 'новый', order: 'лимитка стоит', taken: 'открывалась', expired: g.strategy === 'squeeze' || g.strategy === 'pullback' ? 'не исполнилась' : 'истёк' }[g.status] || g.status;
+  const what = g.strategy === 'pullback' ? `лимитка на откате по тренду 1ч ${g.trend === 'up' ? '↑' : '↓'}`
+    : g.strategy === 'squeeze'
+    ? `пробой после сжатия${g.ratio != null ? ` (полосы ${g.ratio}× минимума)` : ''}, тренд 30м ${g.trend === 'up' ? '↑' : '↓'}`
+    : `падение ${g.movePct}% = ${Math.abs(g.z)}σ`;
+  const result = t ? `<span class="pnl ${t.pnl >= 0 ? 'green' : 'red'}">${fmtUsd(t.pnl)}${t.r != null ? ` <small>${t.r >= 0 ? '+' : ''}${t.r.toFixed(2)}R</small>` : ''}</span>` : '';
+  const entry = t?.entry ?? g.entry;
+  return `<div class="pos ${g.side}">
+    <div class="sig-top"><div><span class="sig-sym">${esc(g.symbol)}</span><span class="side ${g.side}">${g.side}</span>
+      <span class="badge ${cls}" style="margin-left:6px">${esc(status)}</span></div>${result}</div>
+    <div class="muted small" style="margin-top:2px">${when} · ${esc(what)}${g.note ? ' · ' + esc(g.note) : ''}</div>
+    <div class="pos-grid">
+      <span><small>${g.strategy === 'squeeze' || g.strategy === 'pullback' ? 'Вход (лимит)' : 'Вход'}</small>${fmtP(entry)}</span>
+      <span class="red"><small>Стоп</small>${fmtP(g.stopLoss)}${pctFrom(g.stopLoss, entry)}</span>
+      <span><small>Объём</small>${t ? fmtUsd(t.notional) : '—'}</span>
+      ${g.tp1 ? `<span class="green"><small>Тейк 1 (50%)</small>${fmtP(g.tp1)}${pctFrom(g.tp1, entry)}</span>` : ''}
+      <span class="green"><small>${g.tp1 ? 'Тейк 2' : 'Тейк'}</small>${fmtP(g.takeProfit)}${pctFrom(g.takeProfit, entry)}</span>
+      <span><small>Время</small>${g.holdMinutes ? g.holdMinutes + ' мин' : '—'}</span>
+    </div>
+    ${g.status === 'active' ? `<div class="sig-actions"><button class="btn sm long" data-scalpopen="${esc(g.id)}">Открыть</button></div>` : ''}
+  </div>`;
+}
 function renderScalp() {
   const d = state.scalp;
   const st = $('#scalp-status');
@@ -338,10 +367,7 @@ function renderScalp() {
       <div class="sig-actions"><button class="btn sm short" data-scalpclose="${esc(x.id)}">Закрыть по рынку</button></div>
     </div>`).join('') || '<div class="empty">Нет открытых позиций</div>';
 
-  $('#scalp-signals').innerHTML = d.signals.slice(0, 15).map(g => `
-    <div class="row"><span><b>${esc(g.symbol)}</b> <span class="side ${g.side}">${g.side}</span> <span class="muted">${new Date(g.createdAt).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</span>
-      <br><small class="muted">${g.strategy === 'squeeze' || g.strategy === 'pullback' ? `лимитка ${fmtP(g.entry)}, стоп ${g.riskPercent}%` : `${g.movePct}% = ${Math.abs(g.z)}σ`}${g.note ? ' · ' + esc(g.note) : ''}</small></span>
-      ${g.status === 'active' ? `<button class="btn sm long" data-scalpopen="${esc(g.id)}">Открыть</button>` : `<span class="muted small">${{ taken: 'открыта', order: 'лимитка стоит' }[g.status] || 'истёк'}</span>`}</div>`).join('') || '<div class="empty">Пока не было</div>';
+  $('#scalp-signals').innerHTML = d.signals.slice(0, 15).map(scalpSignalCard).join('') || '<div class="empty">Пока не было</div>';
 
   $('#scalp-history').innerHTML = d.history.slice(0, 50).map(h => `
     <div class="row"><span><b>${esc(h.symbol)}</b> <span class="side ${h.side}">${h.side}</span> <span class="muted">${new Date(h.closedAt).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} · ${esc(scalpReason(h))}</span></span>

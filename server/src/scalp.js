@@ -277,7 +277,27 @@ export class ScalpEngine extends EventEmitter {
     }
   }
 
-  async reset() { await this.trader.reset(); }
+  // Сброс счёта очищает и список сигналов: иначе после сброса на экране остаются старые «открыта»
+  async reset() {
+    await this.trader.reset();
+    this.store.data.signals = [];
+    this.radar.clear();
+    this.cache.clear();
+    this.store.save();
+    this.emit('update');
+  }
+
+  // К сигналу подклеиваем его сделку: объём, текущий или итоговый результат, причину закрытия
+  withTrades(list) {
+    const open = new Map(this.trader.d.positions.map(p => [p.id, p]));
+    const closed = new Map(this.trader.d.history.map(h => [h.id, h]));
+    return list.map(s => {
+      const t = s.tradeId && (open.get(s.tradeId) || closed.get(s.tradeId));
+      if (!t) return s;
+      const risk = Math.abs(t.entryPrice - (t.stopLoss0 ?? t.stopLoss)) * (t.qty0 ?? t.qty);
+      return { ...s, trade: { open: open.has(s.tradeId), notional: (t.qty0 ?? t.qty) * t.entryPrice, entry: t.entryPrice, pnl: t.pnl, r: risk ? t.pnl / risk : null, reason: t.reason, tp1Done: !!t.tp1Done, closedAt: t.closedAt } };
+    });
+  }
 
   stats() {
     const h = this.trader.d.history;
@@ -302,7 +322,7 @@ export class ScalpEngine extends EventEmitter {
         .sort(this.mode === 'breakout' ? (a, b) => (a.ratio ?? 99) - (b.ratio ?? 99)
           : this.mode === 'pullback' ? (a, b) => (b.atrPct ?? 0) - (a.atrPct ?? 0)
           : (a, b) => (this.p.longOnly ? a.z - b.z : Math.abs(b.z) - Math.abs(a.z))),
-      signals: this.signals.slice(-50).reverse(),
+      signals: this.withTrades(this.signals.slice(-50).reverse()),
       account: await this.trader.account(), positions: await this.trader.positions(),
       history: this.trader.d.history.slice(0, 100), stats: this.stats(),
     };
