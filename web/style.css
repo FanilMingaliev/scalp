@@ -174,3 +174,19 @@ body[data-mode="scalp"] .account, body[data-mode="scalp"] #mode-badge { visibili
   body[data-tab="scalp"] .account, body[data-tab="scalp"] #mode-badge { display: none; }
 }
 .scalp-view .mt5-grid { align-items: start; }
+
+/* ---------- Раздел «Лаборатория» ---------- */
+.col[data-view="lab"] { display: none; }
+body[data-mode="lab"] .layout > .col:not([data-view="lab"]) { display: none; }
+body[data-mode="lab"] .layout > .col[data-view="lab"] { display: flex; grid-column: 1 / -1; }
+body[data-mode="lab"] .account, body[data-mode="lab"] #mode-badge { visibility: hidden; }
+@media (max-width: 900px) {
+  body[data-tab="lab"] .col[data-view="lab"] { display: flex !important; }
+  body[data-mode="lab"] .account, body[data-mode="lab"] #mode-badge { visibility: visible; }
+  body[data-tab="lab"] .account, body[data-tab="lab"] #mode-badge { display: none; }
+}
+.lab-view .mt5-grid { align-items: start; }
+.lab-tabs { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 12px 12px; }
+.lab-tabs button { flex: 1 1 auto; }
+.lab-row { cursor: pointer; }
+.lab-row.sel { background: var(--line); }

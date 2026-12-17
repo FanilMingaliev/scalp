@@ -14,7 +14,7 @@
   <header class="topbar">
     <div class="brand"><span class="logo">SR</span><b>ScalpRadar</b></div>
     <div class="seg mode-seg" id="mode-seg">
-      <button data-mode="crypto" class="on">Крипта</button><button data-mode="scalp">Скальпинг <span id="scalp-dot" class="dot"></span></button><button data-mode="mt5">MetaTrader <span id="mt5-dot" class="dot"></span></button>
+      <button data-mode="crypto" class="on">Крипта</button><button data-mode="scalp">Скальпинг <span id="scalp-dot" class="dot"></span></button><button data-mode="lab">Лаборатория <span id="lab-dot" class="dot"></span></button><button data-mode="mt5">MetaTrader <span id="mt5-dot" class="dot"></span></button>
     </div>
     <div class="status">
       <span id="conn" class="dot"></span><span id="conn-text">Подключение…</span>
@@ -138,6 +138,45 @@
       </div>
     </section>
 
+    <!-- Лаборатория: 5 экспериментальных стратегий, у каждой свой виртуальный счёт -->
+    <section class="col lab-view" data-view="lab">
+      <div class="panel">
+        <div class="panel-head"><h2>Лаборатория: 5 стратегий на виртуальных счетах</h2><span id="lab-status" class="badge">—</span></div>
+        <div id="lab-compare" class="list compact"><div class="empty">Ждём первый расчёт…</div></div>
+        <div class="seg lab-tabs" id="lab-tabs"></div>
+      </div>
+      <div class="mt5-grid">
+        <div class="panel">
+          <div class="panel-head"><h2 id="lab-title">—</h2><span id="lab-side" class="side">—</span></div>
+          <div class="detail">
+            <p id="lab-rules" class="small" style="margin-top:0">—</p>
+            <p id="lab-history-note" class="muted small"></p>
+            <div id="lab-account" class="kv"></div>
+            <p id="lab-stats" class="small" style="margin-bottom:0"></p>
+          </div>
+          <div class="sig-actions" style="padding:0 12px 12px">
+            <button id="lab-auto" class="btn sm ghost">Автовход</button>
+            <button id="lab-reset" class="btn sm ghost">Сбросить счёт</button>
+            <a id="lab-journal" class="small journal-link" data-journal="lab-impulse" href="#">журнал CSV</a>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h2>Радар 1м</h2><span id="lab-radar-hint" class="muted small">ход за 15 мин в σ и объём к обычному</span></div>
+          <div id="lab-radar" class="list compact"><div class="empty">Загружаем историю свечей…</div></div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h2>Позиции <span id="lab-pos-count" class="count">0</span></h2></div>
+          <div id="lab-positions" class="list"><div class="empty">Нет открытых позиций</div></div>
+          <div class="panel-head"><h2>Сигналы</h2></div>
+          <div id="lab-signals" class="list compact"><div class="empty">Пока не было</div></div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h2>Закрытые сделки</h2></div>
+          <div id="lab-history" class="list compact"><div class="empty">Пока пусто</div></div>
+        </div>
+      </div>
+    </section>
+
     <!-- MetaTrader 5 -->
     <section class="col mt5-view" data-view="mt5">
       <div class="mt5-grid">
@@ -169,6 +208,7 @@
     <button data-tab="positions">💼<span>Позиции</span></button>
     <button data-tab="market">🌐<span>Рынок</span></button>
     <button data-tab="scalp">⚡<span>Скальп</span></button>
+    <button data-tab="lab">🧪<span>Лаб</span></button>
     <button data-tab="mt5">📊<span>MT5</span></button>
   </nav>
 
