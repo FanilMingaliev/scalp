@@ -283,10 +283,15 @@ function renderScalp() {
   st.className = 'badge ' + (d.status === 'error' || !fresh ? 'test' : '');
   $('#scalp-dot').className = 'dot ' + (d.positions.length ? 'ok' : '');
   const bo = d.mode === 'breakout' ? d.bo : null;
-  $('#scalp-title').textContent = bo ? 'Скальпинг: сжатие и пробой' : 'Скальпинг: отскок после обвала';
-  $('#scalp-radar-title').textContent = bo ? 'Радар 5м' : 'Радар 1м';
-  $('#scalp-radar-hint').textContent = bo ? 'ширина полос к суточному минимуму, сжатие — до ' + bo.squeeze + '×' : 'падение за 30 мин в сигмах, жёлтая черта — вход';
-  $('#scalp-rules').innerHTML = (bo
+  const pb = d.mode === 'pullback' ? d.bo : null;
+  $('#scalp-title').textContent = pb ? 'Скальпинг: лимитки на откате' : bo ? 'Скальпинг: сжатие и пробой' : 'Скальпинг: отскок после обвала';
+  $('#scalp-radar-title').textContent = bo || pb ? 'Радар 5м' : 'Радар 1м';
+  $('#scalp-radar-hint').textContent = pb ? 'тренд 1ч и где сейчас стоит лимитка' : bo ? 'ширина полос к суточному минимуму, сжатие — до ' + bo.squeeze + '×' : 'падение за 30 мин в сигмах, жёлтая черта — вход';
+  $('#scalp-rules').innerHTML = (pb
+    ? `Лонг и шорт по тренду 1ч (цена выше или ниже EMA50). После каждой 5м свечи ставится лимитка на <b>${pb.offsetAtr} ATR</b> ниже цены ` +
+      `(в шорт — выше), заявка живёт ${pb.orderMinutes} мин. Стоп ${pb.stopAtr} ATR от входа, тейк ${pb.tpAtr} ATR лимиткой, выход через <b>${pb.holdMinutes} мин</b>. ` +
+      `Риск ${p.riskPercent}% на сделку, до ${p.maxPositions} позиций. Только виртуальный счёт. Эксперимент: на истории 2024–2026 в среднем −0.11R на сделку, прибыльных около половины.`
+    : bo
     ? `Лонг и шорт по тренду 30м (цена выше или ниже EMA50). Вход, когда 5м свеча после сжатия полос Боллинджера ` +
       `(ширина ≤ ${bo.squeeze}× суточного минимума) закрылась за пределами последнего часа. Вход лимиткой по цене закрытия, заявка живёт ${bo.orderMinutes} мин. ` +
       `Стоп за другой границей часа, ${Math.round(bo.tp1Share * 100)}% закрывается на ${bo.tp1R}R, остаток в безубыток, второй тейк ${bo.tp2R}R, выход через <b>${bo.holdMinutes} мин</b>. ` +
@@ -304,7 +309,11 @@ function renderScalp() {
   auto.className = 'btn sm ' + (d.autoTrade ? 'long' : 'ghost');
 
   const span = p.k * 1.5;
-  if (bo) $('#scalp-radar').innerHTML = d.radar.slice(0, 20).map(r => `
+  if (pb) $('#scalp-radar').innerHTML = d.radar.slice(0, 20).map(r => `
+    <div class="row"><b style="min-width:90px">${esc(r.symbol.replace('USDT', ''))}<br><small class="muted">тренд 1ч ${r.trend === 'up' ? '↑ лонг' : r.trend === 'down' ? '↓ шорт' : '—'}</small></b>
+      <small class="muted">ATR ${r.atrPct != null ? r.atrPct + '%' : '—'}</small>
+      <span class="mono ${r.trend === 'up' ? 'green' : r.trend === 'down' ? 'red' : 'muted'}">${r.limit != null ? fmtP(r.limit) : '—'}</span></div>`).join('') || '<div class="empty">Ждём первый проход…</div>';
+  else if (bo) $('#scalp-radar').innerHTML = d.radar.slice(0, 20).map(r => `
     <div class="row"><b style="min-width:90px">${esc(r.symbol.replace('USDT', ''))}<br><small class="muted">тренд 30м ${r.trend === 'up' ? '↑ лонг' : r.trend === 'down' ? '↓ шорт' : '—'}</small></b>
       <small class="muted">час: ${fmtP(r.rangeLow)} – ${fmtP(r.rangeHigh)}</small>
       <span class="mono ${r.squeezed ? 'green' : 'muted'}">${r.ratio != null ? r.ratio.toFixed(2) + '×' : '—'}${r.squeezed ? ' сжатие' : ''}</span></div>`).join('') || '<div class="empty">Ждём первый проход…</div>';
@@ -331,7 +340,7 @@ function renderScalp() {
 
   $('#scalp-signals').innerHTML = d.signals.slice(0, 15).map(g => `
     <div class="row"><span><b>${esc(g.symbol)}</b> <span class="side ${g.side}">${g.side}</span> <span class="muted">${new Date(g.createdAt).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</span>
-      <br><small class="muted">${g.strategy === 'squeeze' ? `лимитка ${fmtP(g.entry)}, стоп ${g.riskPercent}%` : `${g.movePct}% = ${Math.abs(g.z)}σ`}${g.note ? ' · ' + esc(g.note) : ''}</small></span>
+      <br><small class="muted">${g.strategy === 'squeeze' || g.strategy === 'pullback' ? `лимитка ${fmtP(g.entry)}, стоп ${g.riskPercent}%` : `${g.movePct}% = ${Math.abs(g.z)}σ`}${g.note ? ' · ' + esc(g.note) : ''}</small></span>
       ${g.status === 'active' ? `<button class="btn sm long" data-scalpopen="${esc(g.id)}">Открыть</button>` : `<span class="muted small">${{ taken: 'открыта', order: 'лимитка стоит' }[g.status] || 'истёк'}</span>`}</div>`).join('') || '<div class="empty">Пока не было</div>';
 
   $('#scalp-history').innerHTML = d.history.slice(0, 50).map(h => `
