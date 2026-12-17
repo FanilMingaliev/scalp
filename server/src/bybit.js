@@ -88,8 +88,9 @@ export class BybitClient {
   }
 
   // interval: '1','3','5','15','60'...; возвращает свечи от старых к новым
-  async klines(symbol, interval, limit = 200) {
-    const r = await this.publicGet('/v5/market/kline', { category: 'linear', symbol, interval, limit });
+  // end — время последней свечи в мс (для загрузки истории глубже 1000 свечей)
+  async klines(symbol, interval, limit = 200, end = null) {
+    const r = await this.publicGet('/v5/market/kline', { category: 'linear', symbol, interval, limit, ...(end ? { end } : {}) });
     return r.list.reverse().map(k => ({
       time: Math.floor(+k[0] / 1000), open: +k[1], high: +k[2], low: +k[3], close: +k[4], volume: +k[5],
     }));

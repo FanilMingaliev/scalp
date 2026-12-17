@@ -115,6 +115,25 @@ npm run backtest -- BTCUSDT --source=bybit --days=30           # свечи на
 npm run backtest -- BTCUSDT,ETHUSDT,SOLUSDT --strategy=scalp --from=2024-01 --to=2025-12
 ```
 
+## Вкладка «Лаборатория»
+
+Пять экспериментальных стратегий на 1м свечах (лонг и шорт), у каждой свой виртуальный счёт (`data/lab-<id>-paper.json`)
+и свой журнал (`data/journal/lab-<id>.csv`), поэтому они не мешают основной крипте и «Скальпингу». Вход по рынку сразу после
+закрытия минутной свечи, риск 1% на сделку, до 10 позиций на стратегию, одна позиция на монету.
+
+Общие расчёты: σ — разброс 1м доходностей за сутки, σ30 = σ·√30; ход за 15 минут в σ; объём за 15 минут к обычному;
+рынок — средняя доходность монет радара; отрыв монеты от рынка с учётом β за 3 суток.
+
+| Стратегия | Вход | Выход | История 2024–2026, 35 монет, лимит 10 позиций |
+|---|---|---|---|
+| Импульс на объёме | лонг: объём 8+×, рост >3σ, монета идёт с рынком | стоп 3σ30, после +2σ30 тянется на 3σ30, до 4 ч | ≈1.2/день, +0.19R, почти вся прибыль в дни сильного роста |
+| Пробой суточного максимума | лонг: объём 8+×, рост >3σ, закрытие выше максимума суток | так же | ≈1.7/день, +0.06R |
+| Шорт на обвале с объёмом | шорт: объём 8+×, падение >3σ, закрытие ниже минимума суток | так же | ≈2.3/день, +0.05R, 2024 в минусе |
+| Отскок за 15 минут | лонг: падение >6σ и ≥3% за 15 мин | стоп 1.5σ30, тейк 3σ30, 30 мин | ≈2.6/день, +0.04…0.07R, 2025 в минусе |
+| Сильный рынок | лонг: рынок за 15 мин >5σ, монета >3σ | трейлинг, как у импульса | ≈2/день, +0.06R, 2026 в минусе |
+
+Все пять — эксперимент: устойчивого преимущества на истории нет, задача вкладки — сравнить их вживую.
+
 ## Подключение Bybit
 
 1. Создайте API-ключ на [testnet.bybit.com](https://testnet.bybit.com) (API Management → права **Contract: Orders, Positions**). Получите тестовые USDT через раздел faucet / «Demo» на testnet.
@@ -153,6 +172,8 @@ npm run backtest -- BTCUSDT,ETHUSDT,SOLUSDT --strategy=scalp --from=2024-01 --to
 | `SCALP_K`, `SCALP_MIN_DROP_PCT` | 6, 3 | вход, если за 30 мин падение сильнее Kσ и не меньше этого процента |
 | `SCALP_STOP_MULT`, `SCALP_TP_MULT`, `SCALP_HOLD_MIN` | 2, 1.5, 30 | стоп в σ, тейк в долях стопа, выход по времени |
 | `SCALP_RISK_PERCENT`, `SCALP_MAX_POSITIONS`, `SCALP_START_BALANCE` | 1, 5, 10000 | риск на сделку, лимит позиций, стартовый баланс |
+| `LAB_ENABLED`, `LAB_AUTO_TRADE` | `true`, `true` | вкладка «Лаборатория» и начальный автовход (дальше кнопкой у каждой стратегии) |
+| `LAB_RISK_PERCENT`, `LAB_MAX_POSITIONS`, `LAB_START_BALANCE` | 1, 10, 10000 | риск на сделку, лимит позиций и стартовый баланс каждой стратегии |
 | `SCALP_MODE` | `reversal` | `reversal` — отскок после обвала (1м); `breakout` — сжатие и пробой (5м); `pullback` — лимитки на откате по тренду 1ч (5м). `breakout` и `pullback` — эксперименты, на истории в минусе |
 | `SCALP_PB_OFFSET_ATR`, `SCALP_PB_STOP_ATR`, `SCALP_PB_TP_ATR` | 3, 3, 2 | `pullback`: лимитка на N ATR(14, 5м) от закрытия свечи, стоп и тейк от цены входа в ATR |
 | `SCALP_PB_ORDER_MIN`, `SCALP_PB_HOLD_MIN` | 10, 30 | `pullback`: сколько живёт заявка и максимум минут в сделке |
@@ -169,6 +190,7 @@ npm run backtest -- BTCUSDT,ETHUSDT,SOLUSDT --strategy=scalp --from=2024-01 --to
 | `PATCH /api/trades/:id` | изменить `{stopLoss, takeProfit}` |
 | `GET /api/positions`, `/api/account`, `/api/history`, `/api/stats` | позиции, счёт, история, статистика сигналов |
 | `GET /api/scalp`, `POST /api/scalp/open {signalId}`, `/close {id}`, `/auto {enabled}`, `/reset` | вкладка «Скальпинг» |
+| `GET /api/lab`, `POST /api/lab/:id/close {id}`, `/api/lab/:id/auto {enabled}`, `/api/lab/:id/reset` | вкладка «Лаборатория» |
 | `GET /api/journal/crypto.csv`, `/api/journal/scalp.csv`, `/api/journal/mt5.csv` | полный журнал закрытых сделок (CSV для Excel; не обрезается и не стирается при сбросе счёта; файлы в `server/data/journal/`) |
 | `GET /api/overview`, `/api/news`, `/api/candles?symbol=&interval=` | сканер, новости, свечи |
 | `WS /ws?token=` | события `signal:new`, `signal:update`, `positions`, `trade:closed`, `overview`, `news`, `status` |

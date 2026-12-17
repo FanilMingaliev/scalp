@@ -107,5 +107,16 @@ export const config = {
     takerFee: num('SCALP_TAKER_FEE', 0.00055),
   },
 
+  // Вкладка «Лаборатория»: 5 экспериментальных стратегий, у каждой свой виртуальный счёт и журнал
+  lab: {
+    enabled: bool('LAB_ENABLED', 'true'),
+    autoTrade: bool('LAB_AUTO_TRADE', 'true'),     // начальное значение, дальше переключается на сайте для каждой стратегии
+    riskPercent: num('LAB_RISK_PERCENT', 1),
+    leverage: num('LAB_LEVERAGE', 10),
+    maxPositions: num('LAB_MAX_POSITIONS', 10),     // на каждую стратегию
+    startBalance: num('LAB_START_BALANCE', 10000),
+    takerFee: num('LAB_TAKER_FEE', 0.00055),
+  },
+
   telegram: { token: env('TELEGRAM_BOT_TOKEN', ''), chatId: env('TELEGRAM_CHAT_ID', '') },
 };

@@ -71,6 +71,8 @@ function connectWs() {
       case 'news': renderNews(data); break;
       case 'mt5': state.mt5 = data; renderMt5(); break;
       case 'scalp': state.scalp = data; renderScalp(); break;
+      case 'lab': state.lab = data; renderLab(); break;
+      case 'lab:closed': toast(`Лаборатория, ${data.labName}: ${data.symbol} закрыта, ${fmtUsd(data.pnl)}`, data.pnl >= 0 ? 'ok' : 'err'); break;
       case 'scalp:signal': notifySignal({ ...data, symbol: data.symbol + ' (скальп)' }); break;
       case 'scalp:closed': toast(`Скальп: ${data.symbol} закрыта (${data.reason}), ${fmtUsd(data.pnl)}`, data.pnl >= 0 ? 'ok' : 'err'); break;
       case 'mt5:deal': toast(`MT5: ${data.symbol} закрыта, ${data.profit >= 0 ? '+' : ''}${data.profit.toFixed(2)} ${state.mt5?.account?.currency || ''}`, data.profit >= 0 ? 'ok' : 'err'); break;
@@ -362,8 +364,98 @@ document.querySelector('.scalp-view').addEventListener('click', async e => {
   try {
     if (c) await api('/api/scalp/close', { method: 'POST', body: { id: c } });
     else await api('/api/scalp/open', { method: 'POST', body: { signalId: o } });
-    loadScalp();
+    loadScalp(); loadLab();
   } catch (err) { toast(err.message, 'err'); e.target.disabled = false; }
+});
+
+// ---------- Лаборатория ----------
+const loadLab = () => api('/api/lab').then(d => { state.lab = d; renderLab(); }).catch(e => { state.labError = e.message; renderLab(); });
+const LAB_REASON = h => h.reason === 'SL' && h.trailing ? 'трейлинг-стоп' : (REASON[h.reason] || h.reason);
+const fmtR = x => x == null ? '—' : `${x >= 0 ? '+' : ''}${x}R`;
+function renderLab() {
+  const d = state.lab;
+  const st = $('#lab-status');
+  if (!d) { st.textContent = state.labError ? 'выключена' : '—'; if (state.labError) $('#lab-compare').innerHTML = `<div class="empty">${esc(state.labError)}</div>`; return; }
+  const fresh = d.lastScan && Date.now() - d.lastScan < 3 * 60e3;
+  st.textContent = d.status === 'error' ? 'ошибка' : d.loading ? `загрузка истории…` : fresh ? `расчёт ${new Date(d.lastScan).toLocaleTimeString('ru-RU')} · ${d.coins} монет` : 'ждём данные';
+  st.className = 'badge ' + (d.status === 'error' || !fresh ? 'test' : '');
+  $('#lab-dot').className = 'dot ' + (d.strategies.some(s => s.positions.length) ? 'ok' : '');
+  if (!state.labSel || !d.strategies.some(s => s.id === state.labSel)) state.labSel = localStorage.getItem('sr_lab') || d.strategies[0]?.id;
+  if (!d.strategies.some(s => s.id === state.labSel)) state.labSel = d.strategies[0]?.id;
+
+  $('#lab-compare').innerHTML = `<div class="row muted small"><span style="flex:2">Стратегия</span><span style="flex:1">Сделок</span><span style="flex:1">Прибыльных</span><span style="flex:1">Средний R</span><span style="flex:1;text-align:right">Итог</span></div>` +
+    d.strategies.map(s => `<div class="row lab-row ${s.id === state.labSel ? 'sel' : ''}" data-lab="${s.id}">
+      <span style="flex:2"><b>${esc(s.name)}</b> <span class="side ${s.side}">${s.side}</span>${s.positions.length ? ` <span class="count">${s.positions.length}</span>` : ''}${s.autoTrade ? '' : ' <small class="muted">автовход выкл</small>'}</span>
+      <span style="flex:1" class="mono">${s.stats.trades}</span><span style="flex:1" class="mono">${s.stats.winRate ?? '—'}${s.stats.winRate != null ? '%' : ''}</span>
+      <span style="flex:1" class="mono ${s.stats.avgR > 0 ? 'green' : s.stats.avgR < 0 ? 'red' : ''}">${fmtR(s.stats.avgR)}</span>
+      <span style="flex:1;text-align:right" class="mono ${s.stats.pnl > 0 ? 'green' : s.stats.pnl < 0 ? 'red' : ''}">${fmtUsd(s.stats.pnl)}</span></div>`).join('') +
+    (d.lastError ? `<div class="empty red">${esc(d.lastError)}</div>` : '');
+  $('#lab-tabs').innerHTML = d.strategies.map(s => `<button data-lab="${s.id}" class="${s.id === state.labSel ? 'on' : ''}">${esc(s.name)}</button>`).join('');
+
+  const s = d.strategies.find(x => x.id === state.labSel);
+  if (!s) return;
+  const t = d.trail;
+  $('#lab-title').textContent = s.name;
+  $('#lab-side').textContent = s.side; $('#lab-side').className = 'side ' + s.side;
+  $('#lab-rules').innerHTML = esc(s.rules) + (s.exit === 'trail'
+    ? ` Стоп ${t.stop}σ30 от входа; когда прибыль дошла до ${t.act}σ30, стоп тянется за лучшей ценой на расстоянии ${t.trail}σ30; максимум ${t.hold / 60} ч.` : '') +
+    ` Риск ${d.params.riskPercent}% на сделку, до ${d.params.maxPositions} позиций, вход по рынку сразу после закрытия минутной свечи. Только виртуальный счёт.`;
+  $('#lab-history-note').textContent = 'На истории 2024–2026 (35 монет, комиссия 0.11%): ' + s.history;
+  const a = s.account;
+  $('#lab-account').innerHTML = `<span><small>Баланс</small>${fmtUsd(a.balance)}</span><span><small>Капитал</small>${fmtUsd(a.equity)}</span><span><small>PnL открытых</small><b class="${a.unrealisedPnl >= 0 ? 'green' : 'red'}">${fmtUsd(a.unrealisedPnl)}</b></span>`;
+  const k = s.stats;
+  $('#lab-stats').innerHTML = k.trades ? `Сделок ${k.trades} · прибыльных ${k.winRate}% · в среднем ${fmtR(k.avgR)} · итог <b class="${k.pnl >= 0 ? 'green' : 'red'}">${fmtUsd(k.pnl)}</b> · стоп ${k.sl}, трейлинг ${k.trail}, тейк ${k.tp}, по времени ${k.time}` : '<span class="muted">Сделок пока не было</span>';
+  const auto = $('#lab-auto');
+  auto.textContent = s.autoTrade ? 'Автовход: ВКЛ' : 'Автовход: выкл';
+  auto.className = 'btn sm ' + (s.autoTrade ? 'long' : 'ghost');
+  $('#lab-journal').dataset.journal = 'lab-' + s.id;
+
+  $('#lab-radar-hint').textContent = `ход за 15 мин в σ и объём к обычному · рынок ${d.market15 != null ? (d.market15 >= 0 ? '+' : '') + d.market15 + 'σ' : '—'}`;
+  $('#lab-radar').innerHTML = d.radar.slice(0, 20).map(r => {
+    const w = Math.min(Math.abs(r.z15) / 6, 1) * 50;
+    const style = r.z15 < 0 ? `right:50%;width:${w}%;background:var(--short)` : `left:50%;width:${w}%;background:var(--long)`;
+    return `<div class="row"><b style="min-width:90px">${esc(r.symbol.replace('USDT', ''))}<br><small class="muted">${r.move15 >= 0 ? '+' : ''}${r.move15}% · объём ${r.vr15}×${r.hi ? ' · выше макс. 24ч' : r.lo ? ' · ниже мин. 24ч' : ''}</small></b>
+      <div class="zbar"><i style="${style}"></i><b style="left:25%"></b><b style="left:75%"></b></div>
+      <span class="mono ${Math.abs(r.z15) >= 3 && r.vr15 >= 8 ? 'green' : 'muted'}">${r.z15 >= 0 ? '+' : ''}${r.z15.toFixed(1)}σ</span></div>`;
+  }).join('') || `<div class="empty">${d.loading ? 'Загружаем 3 суток минутных свечей…' : 'Ждём первый расчёт…'}</div>`;
+
+  $('#lab-pos-count').textContent = s.positions.length;
+  $('#lab-positions').innerHTML = s.positions.map(x => `
+    <div class="pos ${x.side}">
+      <div class="sig-top"><div><span class="sig-sym">${esc(x.symbol)}</span><span class="side ${x.side}">${x.side} ${x.leverage}x</span></div>
+        <span class="pnl ${x.pnl >= 0 ? 'green' : 'red'}">${fmtUsd(x.pnl)}</span></div>
+      <div class="pos-grid">
+        <span><small>Вход</small>${fmtP(x.entryPrice)}</span><span><small>Сейчас</small>${fmtP(x.markPrice)}</span><span><small>Выход через</small>${x.closeAt ? Math.max(0, Math.round((x.closeAt - Date.now()) / 60000)) + ' мин' : '—'}</span>
+        <span class="red"><small>${x.trailing ? 'Стоп (тянется)' : 'Стоп'}</small>${fmtP(x.stopLoss)}</span><span class="green"><small>${x.trail ? 'Лучшая цена' : 'Тейк'}</small>${fmtP(x.trail ? x.best : x.takeProfit)}</span><span><small>Объём</small>${fmtUsd(x.notional)}</span>
+      </div>
+      <div class="sig-actions"><button class="btn sm short" data-labclose="${esc(x.id)}">Закрыть по рынку</button></div>
+    </div>`).join('') || '<div class="empty">Нет открытых позиций</div>';
+  $('#lab-signals').innerHTML = s.signals.slice(0, 15).map(g => `
+    <div class="row"><span><b>${esc(g.symbol)}</b> <span class="side ${g.side}">${g.side}</span> <span class="muted">${new Date(g.createdAt).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</span>
+      <br><small class="muted">${g.z15 >= 0 ? '+' : ''}${g.z15}σ за 15 мин · объём ${g.vr15}× · рынок ${g.mz15}σ · стоп ${g.riskPercent}%${g.note ? ' · ' + esc(g.note) : ''}</small></span>
+      <span class="muted small">${{ taken: 'открыта', skipped: 'пропущен', signal: 'без автовхода' }[g.status] || ''}</span></div>`).join('') || '<div class="empty">Пока не было</div>';
+  $('#lab-history').innerHTML = s.history_.slice(0, 50).map(h => `
+    <div class="row"><span><b>${esc(h.symbol)}</b> <span class="side ${h.side}">${h.side}</span> <span class="muted">${new Date(h.closedAt).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} · ${esc(LAB_REASON(h))}</span></span>
+    <span class="mono ${h.pnl >= 0 ? 'green' : 'red'}">${fmtUsd(h.pnl)}</span></div>`).join('') || '<div class="empty">Пока пусто</div>';
+}
+document.querySelector('.lab-view').addEventListener('click', async e => {
+  const sel = e.target.closest('[data-lab]');
+  if (sel) { state.labSel = sel.dataset.lab; localStorage.setItem('sr_lab', state.labSel); renderLab(); return; }
+  const c = e.target.dataset.labclose;
+  if (!c) return;
+  e.target.disabled = true;
+  try { await api(`/api/lab/${state.labSel}/close`, { method: 'POST', body: { id: c } }); loadLab(); } catch (err) { toast(err.message, 'err'); e.target.disabled = false; }
+});
+$('#lab-auto').addEventListener('click', async () => {
+  const s = state.lab?.strategies.find(x => x.id === state.labSel);
+  if (!s) return;
+  try { const r = await api(`/api/lab/${s.id}/auto`, { method: 'POST', body: { enabled: !s.autoTrade } }); s.autoTrade = r.autoTrade; renderLab(); toast(`${s.name}: автовход ${r.autoTrade ? 'включён' : 'выключен'}`, 'ok'); }
+  catch (e) { toast(e.message, 'err'); }
+});
+$('#lab-reset').addEventListener('click', async () => {
+  const s = state.lab?.strategies.find(x => x.id === state.labSel);
+  if (!s || !confirm(`Сбросить виртуальный счёт «${s.name}»? Журнал CSV сохранится.`)) return;
+  try { await api(`/api/lab/${s.id}/reset`, { method: 'POST' }); loadLab(); } catch (e) { toast(e.message, 'err'); }
 });
 
 function setMode(mode) {
@@ -567,14 +659,14 @@ async function boot() {
     const [st, ov, nw] = await Promise.all([api('/api/status'), api('/api/overview'), api('/api/news')]);
     renderStatus(st); state.overview = ov; renderOverview(); renderNews(nw);
     api('/api/mt5').then(m => { state.mt5 = m; renderMt5(); }).catch(() => {});
-    loadScalp();
+    loadScalp(); loadLab();
   } catch (e) {
     toast('Нет связи с сервером: ' + e.message, 'err');
     if (/токен|401/i.test(e.message) || isNative) openSettings();
   }
   connectWs(); loadChart(); loadHistory();
   setInterval(renderSignals, 30000);           // обновить таймеры «ещё N мин»
-  setInterval(() => { if (document.visibilityState === 'visible') loadScalp(); }, 20000);
+  setInterval(() => { if (document.visibilityState === 'visible') { loadScalp(); loadLab(); } }, 20000);
   setInterval(() => { if (document.visibilityState === 'visible') api('/api/mt5').then(m => { state.mt5 = m; renderMt5(); }).catch(() => {}); }, 15000);
   setInterval(() => { if (document.visibilityState === 'visible') loadChart(); }, 20000);
 }

@@ -67,7 +67,7 @@ export class MockMarket {
     });
   }
 
-  async klines(symbol, interval, limit = 200) {
+  async klines(symbol, interval, limit = 200, end = null) {
     const s = this.series[symbol];
     if (!s) throw new Error('mock: нет символа ' + symbol);
     const m = Number(interval);
@@ -80,7 +80,8 @@ export class MockMarket {
         lastC.close = c.close; lastC.volume += c.volume;
       } else out.push({ ...c, time: t });
     }
-    return out.slice(-limit);
+    const upto = end ? out.filter(c => c.time * 1000 <= end) : out;
+    return upto.slice(-limit);
   }
 
   async orderbook(symbol) {

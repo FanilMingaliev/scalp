@@ -22,8 +22,9 @@ function append(kind, row) {
   try {
     fs.mkdirSync(DIR, { recursive: true });
     const file = path.join(DIR, `${kind}.csv`);
-    const head = fs.existsSync(file) ? '' : '﻿' + COLS[kind].join(';') + '\n';
-    fs.appendFileSync(file, head + COLS[kind].map(c => cell(row[c])).join(';') + '\n');
+    const cols = COLS[kind] ?? COLS.crypto; // lab-<id> — журналы вкладки «Лаборатория», колонки как у крипты
+    const head = fs.existsSync(file) ? '' : '﻿' + cols.join(';') + '\n';
+    fs.appendFileSync(file, head + cols.map(c => cell(row[c])).join(';') + '\n');
   } catch (e) { console.error('[journal]', e.message); }
 }
 

@@ -12,6 +12,7 @@ import { Scanner } from './scanner.js';
 import { PaperTrader, BybitTrader } from './trader.js';
 import { Mt5Bridge } from './mt5.js';
 import { ScalpEngine } from './scalp.js';
+import { LabEngine } from './lab.js';
 import { logCryptoTrade, logMt5Deal, journalFile } from './journal.js';
 
 const log = {
@@ -26,6 +27,7 @@ const news = new NewsEngine({ mock: config.mock, log });
 const scanner = new Scanner({ market, news, config, log });
 const mt5 = new Mt5Bridge();
 const scalp = config.scalp.enabled ? new ScalpEngine({ market, config, log, getUniverse: () => scanner.universe }) : null;
+const lab = config.lab.enabled ? new LabEngine({ market, config, log, getUniverse: () => scanner.universe }) : null;
 
 let trader;
 if (config.tradingMode === 'bybit' && !config.mock) {
@@ -130,6 +132,11 @@ route('POST', '/api/scalp/open', async (_p, _u, body) => { const r = await needS
 route('POST', '/api/scalp/close', async (_p, _u, body) => { const r = await needScalp().close(body.id); pushScalp(); return r; });
 route('POST', '/api/scalp/auto', async (_p, _u, body) => needScalp().setAuto(body.enabled));
 route('POST', '/api/scalp/reset', async () => { await needScalp().reset(); return { ok: true }; });
+const needLab = () => { if (!lab) throw new Error('Лаборатория выключена (LAB_ENABLED=false)'); return lab; };
+route('GET', '/api/lab', async () => needLab().state());
+route('POST', '/api/lab/:id/close', async (p, _u, body) => { const r = await needLab().close(p.id, body.id); pushLab(); return r; });
+route('POST', '/api/lab/:id/auto', async (p, _u, body) => needLab().setAuto(p.id, body.enabled));
+route('POST', '/api/lab/:id/reset', async p => { await needLab().reset(p.id); pushLab(); return { ok: true }; });
 route('GET', '/api/candles', async (_p, url) => {
   const symbol = (url.searchParams.get('symbol') || 'BTCUSDT').toUpperCase();
   const interval = url.searchParams.get('interval') || '5';
@@ -141,7 +148,7 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'OPTIONS') return send(res, 204, {});
   if (!url.pathname.startsWith('/api/')) return serveStatic(res, url.pathname);
   if (!authorized(req, url)) return send(res, 401, { error: 'Неверный токен доступа' });
-  const jm = req.method === 'GET' && url.pathname.match(/^\/api\/journal\/(crypto|scalp|mt5)\.csv$/);
+  const jm = req.method === 'GET' && url.pathname.match(/^\/api\/journal\/(crypto|scalp|mt5|lab-[a-z0-9]+)\.csv$/);
   if (jm) {
     const file = journalFile(jm[1]);
     if (!fs.existsSync(file)) return send(res, 404, { error: 'Журнал пока пуст: закрытых сделок ещё не было' });
@@ -210,6 +217,21 @@ if (scalp) {
   scalp.on('signal', s => broadcast('scalp:signal', s));
   scalp.on('closed', rec => { logCryptoTrade(rec, { mode: 'paper', k: config.scalp.mode === 'breakout' ? 'squeeze' : config.scalp.k, kind: 'scalp' }); broadcast('scalp:closed', rec); pushScalp(); });
 }
+let labTimer = null, labBusy = false;
+function pushLab() {
+  if (!lab || !wss.clients.size) return;
+  clearTimeout(labTimer);
+  labTimer = setTimeout(async () => {
+    if (labBusy) return;
+    labBusy = true;
+    try { broadcast('lab', await lab.state()); } catch (e) { log.warn('[lab ws]', e.message); } finally { labBusy = false; }
+  }, 300);
+}
+if (lab) {
+  lab.on('update', pushLab);
+  lab.on('signal', s => broadcast('lab:signal', s));
+  lab.on('closed', rec => { logCryptoTrade(rec, { mode: 'paper', k: rec.lab, kind: 'lab-' + rec.lab }); broadcast('lab:closed', rec); pushLab(); });
+}
 let posBusy = false;
 trader.on('update', async () => {
   if (posBusy || !wss.clients.size) return;
@@ -265,8 +287,12 @@ server.listen(config.port, '0.0.0.0', () => {
       : ` Скальпинг:         K=${config.scalp.k}σ за ${config.scalp.lookback} мин, выход через ${config.scalp.holdMinutes} мин, автовход ${scalp.autoTrade ? 'ВКЛ' : 'выкл'} (виртуальный счёт)`);
     scalp.start();
   }
+  if (lab) {
+    console.log(` Лаборатория:       5 экспериментальных стратегий на 1м, у каждой свой виртуальный счёт (${config.lab.maxPositions} позиций, риск ${config.lab.riskPercent}%)`);
+    lab.start();
+  }
 });
 
-const shutdown = () => { scanner.stop(); scanner.store.flush(); mt5.store.flush(); trader.store?.flush?.(); if (scalp) { scalp.stop(); scalp.store.flush(); scalp.trader.store.flush(); } process.exit(0); };
+const shutdown = () => { scanner.stop(); scanner.store.flush(); mt5.store.flush(); trader.store?.flush?.(); if (scalp) { scalp.stop(); scalp.store.flush(); scalp.trader.store.flush(); } if (lab) { lab.stop(); lab.store.flush(); lab.strats.forEach(s => s.trader.store.flush()); } process.exit(0); };
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
